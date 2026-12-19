@@ -1,0 +1,250 @@
+import { Slider, Switch, Button, Palette } from "std-widgets.slint";
+
+global Theme {
+    in-out property <bool> dark: false;
+    out property <color> bg: dark ? #1e2224 : #f6f5f1;
+    out property <color> card: dark ? #272c2f : #ffffff;
+    out property <color> border: dark ? #394044 : #e4e2da;
+    out property <color> text: dark ? #e8e6e1 : #263238;
+    out property <color> muted: dark ? #8f9a9f : #7a868b;
+    out property <color> accent: dark ? #7fb8af : #5e9c94;
+    out property <color> guide: dark ? #333a3e : #ece9e1;
+}
+
+export component MainWindow inherits Window {
+    title: "LearnKana";
+    preferred-width: 980px;
+    preferred-height: 720px;
+    min-width: 720px;
+    min-height: 560px;
+    background: Theme.bg;
+
+    // Image rendered by the Rust canvas.
+    in property <image> canvas-image;
+    // Brush size in canvas pixels (canvas is rendered at a fixed resolution).
+    in-out property <float> brush-size: 14;
+    // 0 = off, 1 = very smooth.
+    in-out property <float> stabilizer: 0.4;
+    in-out property <bool> show-guide: true;
+
+    // Pointer positions are normalized to 0..1 across the canvas.
+    callback pen-down(float, float);
+    callback pen-move(float, float);
+    callback pen-up();
+    callback undo();
+    callback clear();
+    callback theme-changed(bool);
+
+    property <length> side: max(200px, min(root.width - 100px, root.height - 190px));
+    // Canvas resolution is 800 px, so convert brush size to logical px.
+    property <length> brush-preview: root.brush-size * root.side / 800;
+
+    fs := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if (event.text == "[") {
+                root.brush-size = max(4, root.brush-size - 2);
+                return accept;
+            }
+            if (event.text == "]") {
+                root.brush-size = min(60, root.brush-size + 2);
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "z") {
+                root.undo();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Explicit geometry keeps the canvas size from feeding back into the window size.
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            padding: 24px;
+            spacing: 16px;
+
+            // Header
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: "LearnKana";
+                    color: Theme.text;
+                    font-size: 22px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Phase 0 - writing canvas";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Rectangle { }
+                Text {
+                    text: "Dark";
+                    color: Theme.muted;
+                    vertical-alignment: center;
+                }
+                Switch {
+                    checked: Theme.dark;
+                    toggled => {
+                        Theme.dark = self.checked;
+                        Palette.color-scheme = self.checked ? ColorScheme.dark : ColorScheme.light;
+                        root.theme-changed(self.checked);
+                    }
+                }
+            }
+
+            // Canvas card
+            HorizontalLayout {
+                alignment: center;
+                card := Rectangle {
+                    width: root.side;
+                    height: root.side;
+                    background: Theme.card;
+                    border-radius: 20px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+
+                    // Faint writing guide (cross + center box).
+                    if root.show-guide: Rectangle {
+                        x: 0;
+                        y: parent.height / 2 - 0.5px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.guide;
+                    }
+                    if root.show-guide: Rectangle {
+                        x: parent.width / 2 - 0.5px;
+                        y: 0;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.guide;
+                    }
+
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.canvas-image;
+                        image-fit: fill;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left) {
+                                if (e.kind == PointerEventKind.down) {
+                                    root.pen-down(self.mouse-x / self.width, self.mouse-y / self.height);
+                                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                    root.pen-up();
+                                }
+                            }
+                        }
+                        moved => {
+                            root.pen-move(self.mouse-x / self.width, self.mouse-y / self.height);
+                        }
+                    }
+                }
+            }
+
+            // Toolbar
+            Rectangle {
+                height: 84px;
+                background: Theme.card;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 24px;
+
+                    // Brush size
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Brush size  " + Math.round(root.brush-size);
+                            color: Theme.muted;
+                            font-size: 12px;
+                        }
+                        Slider {
+                            minimum: 4;
+                            maximum: 60;
+                            value <=> root.brush-size;
+                        }
+                    }
+
+                    // Brush preview
+                    Rectangle {
+                        width: 56px;
+                        Rectangle {
+                            width: max(2px, root.brush-preview);
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: Theme.text;
+                        }
+                    }
+
+                    // Stabilizer
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "Stabilizer  " + (root.stabilizer < 0.02 ? "off" : Math.round(root.stabilizer * 100) + "%");
+                            color: Theme.muted;
+                            font-size: 12px;
+                        }
+                        Slider {
+                            minimum: 0;
+                            maximum: 1;
+                            value <=> root.stabilizer;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Switch {
+                            text: "Guide";
+                            checked <=> root.show-guide;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Undo";
+                                clicked => {
+                                    root.undo();
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Clear";
+                                clicked => {
+                                    root.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "Shortcuts:  [ ]  brush size    Ctrl+Z  undo";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

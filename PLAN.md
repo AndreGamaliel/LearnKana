@@ -173,7 +173,7 @@ Requirement: **100% free, natural, female voice, offline, redistributable**.
 
 Work in small phases. Each phase should end in a working build and a short note in "Progress".
 
-- [ ] **Phase 0, Spike:** Cargo workspace, Slint window (light theme, sage-teal accent), pen canvas
+- [~] **Phase 0, Spike (code done, needs Windows/XP-Pen verification):** Cargo workspace, Slint window (light theme, sage-teal accent), pen canvas
       with brush size + stabilizer sliders, undo/clear. Verify smoothness with the XP-Pen on Windows.
 - [ ] **Phase 1, Data pipeline:** `tools/data-builder` builds `dictionary.db` (JMdict, KANJIDIC2, KanjiVG
       glyph data, Tatoeba subset, N5/N4 lists) and the audio set. Include license metadata.
@@ -212,3 +212,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | Date | Note |
 |---|---|
 | 2026-12-19 | Plan written. Folder created. No code yet. |
+| 2026-12-19 | Phase 0 code: workspace (, ), Slint window, tiny-skia canvas, brush size, lazy-brush stabilizer + Catmull-Rom smoothing, undo/clear, light/dark. Core tests pass, clippy clean on Linux. TODO: verify on Windows with XP-Pen. |
