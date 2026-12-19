@@ -212,4 +212,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | Date | Note |
 |---|---|
 | 2026-12-19 | Plan written. Folder created. No code yet. |
-| 2026-12-19 | Phase 0 code: workspace (, ), Slint window, tiny-skia canvas, brush size, lazy-brush stabilizer + Catmull-Rom smoothing, undo/clear, light/dark. Core tests pass, clippy clean on Linux. TODO: verify on Windows with XP-Pen. |
+| 2026-12-19 | Phase 0 code: workspace (`crates/core`, `crates/app`), Slint window, tiny-skia canvas, brush size, lazy-brush stabilizer + Catmull-Rom smoothing, undo/clear, light/dark. Core tests pass, clippy clean on Linux. TODO: verify on Windows with XP-Pen. |
