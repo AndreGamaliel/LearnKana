@@ -1,77 +1,153 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { PillButton, Card } from "widgets.slint";
 
-export component HomePage inherits Rectangle {
-    callback open-write();
+component StatBox inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> highlight: false;
+
+    border-radius: 12px;
+    background: root.highlight ? Theme.accent.with-alpha(0.14) : Theme.bg;
+    border-width: 1px;
+    border-color: root.highlight ? Theme.accent : Theme.border;
+    min-height: 76px;
 
     VerticalLayout {
+        padding: 12px;
+        spacing: 2px;
+        alignment: center;
+        Text {
+            text: root.value;
+            color: root.highlight ? Theme.accent : Theme.text;
+            font-size: Theme.fs(24px);
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: Theme.muted;
+            font-size: Theme.fs(12px);
+            horizontal-alignment: center;
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    in property <int> due-count: 0;
+    in property <int> studied-count: 0;
+    in property <string> accuracy-text: "—";
+    in property <int> hira-unlocked: 1;
+    in property <int> kata-unlocked: 1;
+
+    callback open-review();
+    callback open-practice();
+    callback open-write();
+
+    ScrollView {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        padding: 32px;
-        spacing: 20px;
-        alignment: start;
 
         VerticalLayout {
-            spacing: 6px;
-            Text {
-                text: "Welcome to LearnKana";
-                color: Theme.text;
-                font-size: Theme.fs(28px);
-                font-weight: 600;
-            }
-            Text {
-                text: "Learn Japanese from zero, fully offline.";
-                color: Theme.muted;
-                font-size: Theme.fs(15px);
-            }
-        }
+            padding: 32px;
+            spacing: 20px;
+            alignment: start;
 
-        Card {
             VerticalLayout {
-                padding: 20px;
-                spacing: 10px;
+                spacing: 6px;
                 Text {
-                    text: "Available now";
+                    text: "Welcome to LearnKana";
                     color: Theme.text;
-                    font-size: Theme.fs(16px);
+                    font-size: Theme.fs(28px);
                     font-weight: 600;
                 }
                 Text {
-                    text: "Browse the kana charts, practice with quick quizzes that schedule your reviews, and try the writing canvas with your drawing tablet.";
+                    text: "Learn Japanese from zero, fully offline.";
                     color: Theme.muted;
-                    font-size: Theme.fs(14px);
-                    wrap: word-wrap;
+                    font-size: Theme.fs(15px);
                 }
-                HorizontalLayout {
-                    alignment: start;
-                    PillButton {
-                        text: "Open writing practice";
-                        primary: true;
-                        clicked => {
-                            root.open-write();
+            }
+
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+
+                    Text {
+                        text: "Daily summary";
+                        color: Theme.text;
+                        font-size: Theme.fs(16px);
+                        font-weight: 600;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        StatBox {
+                            label: "Due for review";
+                            value: root.due-count;
+                            highlight: root.due-count > 0;
+                        }
+                        StatBox {
+                            label: "Kana studied";
+                            value: root.studied-count;
+                        }
+                        StatBox {
+                            label: "Accuracy";
+                            value: root.accuracy-text;
+                        }
+                    }
+
+                    Text {
+                        text: "Unlocked rows — Hiragana: " + root.hira-unlocked + " / 20   ·   Katakana: " + root.kata-unlocked + " / 20";
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        if root.due-count > 0: PillButton {
+                            text: "Review due (" + root.due-count + ")";
+                            primary: true;
+                            clicked => {
+                                root.open-review();
+                            }
+                        }
+                        PillButton {
+                            text: "Practice kana";
+                            primary: root.due-count == 0;
+                            clicked => {
+                                root.open-practice();
+                            }
+                        }
+                        PillButton {
+                            text: "Open writing";
+                            clicked => {
+                                root.open-write();
+                            }
                         }
                     }
                 }
             }
-        }
 
-        Card {
-            VerticalLayout {
-                padding: 20px;
-                spacing: 8px;
-                Text {
-                    text: "Coming next";
-                    color: Theme.text;
-                    font-size: Theme.fs(16px);
-                    font-weight: 600;
-                }
-                Text {
-                    text: "Hiragana and katakana lessons, quizzes with spaced repetition, a built-in dictionary, common words and sentences, a grammar checker, and kanji.";
-                    color: Theme.muted;
-                    font-size: Theme.fs(14px);
-                    wrap: word-wrap;
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 8px;
+                    Text {
+                        text: "How progression works";
+                        color: Theme.text;
+                        font-size: Theme.fs(16px);
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Score 80% or higher on a quiz covering your current unlocked kana rows to unlock the next row. Every answer updates your spaced-repetition schedule so weak characters come back sooner.";
+                        color: Theme.muted;
+                        font-size: Theme.fs(14px);
+                        wrap: word-wrap;
+                    }
                 }
             }
         }

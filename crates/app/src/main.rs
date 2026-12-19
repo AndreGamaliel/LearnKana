@@ -4,7 +4,7 @@ use learnkana_core::{
     canvas::Canvas,
     kana::{self, Script},
     progress::Progress,
-    session::Session,
+    session::{Session, SessionKind},
     settings::{parse_hex, to_hex, Settings, ThemeMode},
 };
 use slint::{
@@ -78,7 +78,11 @@ fn kana_rows(script: Script) -> ModelRc<KanaRow> {
 fn show_question(ui: &MainWindow, s: &Session) {
     let Some(q) = s.current() else { return };
     let options: Vec<SharedString> = q.options.iter().map(|o| o.as_str().into()).collect();
-    ui.set_quiz_progress(format!("Question {} of {}", s.position(), s.total()).into());
+    let label = match s.kind() {
+        SessionKind::Review => format!("Review {} of {}", s.position(), s.total()),
+        SessionKind::Practice { .. } => format!("Question {} of {}", s.position(), s.total()),
+    };
+    ui.set_quiz_progress(label.into());
     ui.set_quiz_prompt(q.prompt.as_str().into());
     ui.set_quiz_options(ModelRc::new(VecModel::from(options)));
     ui.set_quiz_typed(s.is_typed());
@@ -87,6 +91,23 @@ fn show_question(ui: &MainWindow, s: &Session) {
     ui.set_quiz_correct_index(q.answer as i32);
     ui.set_quiz_feedback("".into());
     ui.set_quiz_last_correct(false);
+}
+
+fn update_summary(ui: &MainWindow, progress: &Progress) {
+    match progress.summary(now_secs()) {
+        Ok(s) => {
+            ui.set_due_count(s.due_count as i32);
+            ui.set_studied_count(s.studied_count as i32);
+            let acc = match s.accuracy_pct() {
+                Some(p) => format!("{p}%"),
+                None => "—".to_string(),
+            };
+            ui.set_accuracy_text(acc.into());
+            ui.set_hira_unlocked(s.hira_unlocked as i32);
+            ui.set_kata_unlocked(s.kata_unlocked as i32);
+        }
+        Err(e) => eprintln!("could not read summary: {e}"),
+    }
 }
 
 fn show_answer(ui: &MainWindow, s: &Session, progress: &Progress, ok: bool, chosen: i32) {
@@ -190,13 +211,63 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Practice
-    let progress = Rc::new(
+    // Practice & Progress
+    let progress = Rc::new(RefCell::new(
         Progress::default_path()
             .and_then(|p| Progress::open(&p).ok())
             .or_else(|| Progress::open_in_memory().ok())
             .expect("could not open the progress database"),
+    ));
+    let backup_path = Progress::default_backup_path();
+    ui.set_backup_path(
+        backup_path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "(unavailable)".to_string())
+            .into(),
     );
+    update_summary(&ui, &progress.borrow());
+    ui.set_quiz_groups_sel(ui.get_hira_unlocked() as f32);
+
+    {
+        let (ui_w, progress) = (ui.as_weak(), progress.clone());
+        ui.on_refresh_summary(move || {
+            update_summary(&ui_w.unwrap(), &progress.borrow());
+        });
+    }
+    {
+        let (ui_w, progress, path) = (ui.as_weak(), progress.clone(), backup_path.clone());
+        ui.on_export_backup(move || {
+            let ui = ui_w.unwrap();
+            let msg = match &path {
+                Some(p) => match progress.borrow().export_to_file(p) {
+                    Ok(()) => "Backup saved.".to_string(),
+                    Err(e) => format!("Export failed: {e}"),
+                },
+                None => "Could not determine backup directory.".to_string(),
+            };
+            ui.set_backup_status(msg.into());
+        });
+    }
+    {
+        let (ui_w, progress, path) = (ui.as_weak(), progress.clone(), backup_path.clone());
+        ui.on_import_backup(move || {
+            let ui = ui_w.unwrap();
+            let msg = match &path {
+                Some(p) => match progress.borrow_mut().import_from_file(p) {
+                    Ok(()) => {
+                        update_summary(&ui, &progress.borrow());
+                        ui.set_quiz_groups_sel(ui.get_hira_unlocked() as f32);
+                        "Progress restored from backup.".to_string()
+                    }
+                    Err(e) => format!("Import failed: {e}"),
+                },
+                None => "Could not determine backup directory.".to_string(),
+            };
+            ui.set_backup_status(msg.into());
+        });
+    }
+
     let session: Rc<RefCell<Option<Session>>> = Rc::new(RefCell::new(None));
     {
         let (ui_w, session) = (ui.as_weak(), session.clone());
@@ -210,9 +281,27 @@ fn main() -> Result<(), slint::PlatformError> {
                 seed(),
             );
             ui.set_quiz_typed_text("".into());
+            ui.set_quiz_result_note("".into());
             show_question(&ui, &s);
             *session.borrow_mut() = Some(s);
             ui.set_quiz_state(1);
+        });
+    }
+    {
+        let (ui_w, session, progress) = (ui.as_weak(), session.clone(), progress.clone());
+        ui.on_quiz_start_review(move |typed| {
+            let ui = ui_w.unwrap();
+            let due = progress.borrow().due_items(now_secs()).unwrap_or_default();
+            if let Some(s) = Session::from_due_ids(&due, typed, 25, seed()) {
+                ui.set_quiz_typed_text("".into());
+                ui.set_quiz_result_note("".into());
+                show_question(&ui, &s);
+                *session.borrow_mut() = Some(s);
+                ui.set_quiz_state(1);
+            } else {
+                update_summary(&ui, &progress.borrow());
+                ui.set_quiz_state(0);
+            }
         });
     }
     {
@@ -221,7 +310,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = ui_w.unwrap();
             if let Some(s) = session.borrow_mut().as_mut() {
                 if let Some(ok) = s.submit_choice(i.max(0) as usize) {
-                    show_answer(&ui, s, &progress, ok, i);
+                    show_answer(&ui, s, &progress.borrow(), ok, i);
                 }
             }
         });
@@ -235,30 +324,51 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
                 if let Some(ok) = s.submit_text(&text) {
-                    show_answer(&ui, s, &progress, ok, -1);
+                    show_answer(&ui, s, &progress.borrow(), ok, -1);
                 }
             }
         });
     }
     {
-        let (ui_w, session) = (ui.as_weak(), session.clone());
+        let (ui_w, session, progress) = (ui.as_weak(), session.clone(), progress.clone());
         ui.on_quiz_next(move || {
             let ui = ui_w.unwrap();
             if let Some(s) = session.borrow_mut().as_mut() {
                 if s.advance() {
                     show_question(&ui, s);
                 } else {
+                    let note = match s.kind() {
+                        SessionKind::Practice { script, groups } => {
+                            let p = progress.borrow();
+                            match p.try_unlock_next(script, groups, s.score(), s.total()) {
+                                Ok(Some(new_row)) => {
+                                    let row_name = kana::groups()
+                                        .get(new_row - 1)
+                                        .map(|g| g.name)
+                                        .unwrap_or("");
+                                    ui.set_quiz_groups_sel(new_row as f32);
+                                    format!("Unlocked row {new_row}: {row_name}!")
+                                }
+                                _ => String::new(),
+                            }
+                        }
+                        SessionKind::Review => "Review schedule updated.".to_string(),
+                    };
+                    update_summary(&ui, &progress.borrow());
                     ui.set_quiz_result(format!("{} / {}", s.score(), s.total()).into());
+                    ui.set_quiz_result_note(note.into());
                     ui.set_quiz_state(2);
                 }
             }
         });
     }
     {
-        let (ui_w, session) = (ui.as_weak(), session.clone());
+        let (ui_w, session, progress) = (ui.as_weak(), session.clone(), progress.clone());
         ui.on_quiz_quit(move || {
+            let ui = ui_w.unwrap();
             *session.borrow_mut() = None;
-            ui_w.unwrap().set_quiz_state(0);
+            update_summary(&ui, &progress.borrow());
+            ui.set_quiz_state(0);
         });
     }
 

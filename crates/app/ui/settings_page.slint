@@ -16,6 +16,8 @@ component RowLabel inherits Text {
 
 export component SettingsPage inherits Rectangle {
     in property <string> app-version;
+    in property <string> backup-path;
+    in property <string> backup-status;
     in-out property <float> brush-size: 14;
     in-out property <float> stabilizer: 0.4;
     in-out property <bool> show-guide: true;
@@ -23,6 +25,8 @@ export component SettingsPage inherits Rectangle {
     // Fired whenever a setting changes and should be saved.
     callback save-settings();
     callback accent-hex-entered(string);
+    callback export-backup();
+    callback import-backup();
 
     ScrollView {
         x: 0px;
@@ -199,6 +203,52 @@ export component SettingsPage inherits Rectangle {
                         toggled => {
                             root.save-settings();
                         }
+                    }
+                }
+            }
+
+            // Progress backup
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    SectionTitle {
+                        text: "Progress backup";
+                    }
+                    Text {
+                        text: "Export or restore your review schedule, stats, and unlocked rows as a JSON file.";
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "File: " + root.backup-path;
+                        color: Theme.muted;
+                        font-size: Theme.fs(12px);
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        PillButton {
+                            text: "Export backup";
+                            primary: true;
+                            clicked => {
+                                root.export-backup();
+                            }
+                        }
+                        PillButton {
+                            text: "Import backup";
+                            clicked => {
+                                root.import-backup();
+                            }
+                        }
+                    }
+                    if root.backup-status != "": Text {
+                        text: root.backup-status;
+                        color: Theme.accent;
+                        font-size: Theme.fs(13px);
+                        wrap: word-wrap;
                     }
                 }
             }

@@ -124,9 +124,32 @@ pub fn groups() -> &'static [KanaGroup] {
     })
 }
 
+/// Number of lesson groups (rows).
+pub fn total_groups() -> usize {
+    groups().len()
+}
+
 /// All kana from the first `n` groups.
 pub fn first_groups(n: usize) -> Vec<Kana> {
     groups().iter().take(n).flat_map(|g| g.kana.iter().copied()).collect()
+}
+
+/// Look up a kana by its stable id (e.g. `hira:あ` or `kata:ア`).
+pub fn from_id(id: &str) -> Option<(Script, Kana)> {
+    let (prefix, glyph) = id.split_once(':')?;
+    let script = match prefix {
+        "hira" => Script::Hiragana,
+        "kata" => Script::Katakana,
+        _ => return None,
+    };
+    for g in groups() {
+        for &k in &g.kana {
+            if k.glyph(script) == glyph {
+                return Some((script, k));
+            }
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -148,6 +171,15 @@ mod tests {
         ids.sort();
         ids.dedup();
         assert_eq!(ids.len(), all.len());
+    }
+
+    #[test]
+    fn from_id_roundtrips() {
+        let k = groups()[0].kana[0];
+        assert_eq!(from_id(&k.id(Script::Hiragana)), Some((Script::Hiragana, k)));
+        assert_eq!(from_id(&k.id(Script::Katakana)), Some((Script::Katakana, k)));
+        assert_eq!(from_id("unknown:あ"), None);
+        assert_eq!(from_id("hira:nope"), None);
     }
 
     #[test]

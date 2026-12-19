@@ -4,24 +4,26 @@ Project: **LearnKana**, an offline native Japanese learning app (Rust + Slint). 
 dev laptop is Arch Linux. Full detail is in `PLAN.md`, so open it only for the section you need.
 
 ## State (what exists)
-- `crates/core` (tested, UI independent): `kana` (all 104 kana, grouped, typed-answer aliases), `srs` (own
-  SM-2 style scheduler, no `fsrs` crate because it pulls in heavy ML deps), `progress` (SQLite `progress.db`,
-  JSON export/import), `quiz` + `session` (multiple choice and typed kana quizzes), `settings`, `canvas`, `stroke`.
-- `crates/app/ui`: sidebar app with pages Home, **Kana** (chart), **Practice** (quiz, saves SRS + stats),
-  **Write** (pen canvas), **Settings** (theme, accent, text size, high contrast). Bundled font: Rounded M+ 1c (OFL).
-- Verified on Linux only. **Never tested on Windows / with the XP-Pen yet.** Owner will build on Windows next.
+- `crates/core` (28 tests, UI independent): `kana` (all 104 kana, grouped, `from_id`, typed-answer aliases),
+  `srs` (own SM-2 style scheduler), `progress` (SQLite `progress.db`, summary stats, row-unlock gating,
+  JSON file export/import), `quiz` + `session` (Practice + Review-due sessions, choice/typed),
+  `settings`, `canvas`, `stroke`.
+- `crates/app/ui`: sidebar app with **Home** (daily summary + quick actions), **Kana** (chart),
+  **Practice** (SRS Review due + Kana quiz with row unlock), **Write** (pen canvas),
+  **Settings** (theme, accent, text size, high contrast, progress JSON backup export/import).
+  Bundled font: Rounded M+ 1c (OFL).
+- Verified on Linux only. **Never tested on Windows / with the XP-Pen yet.**
 
 ## Do next (in order)
-1. Owner: pull on Windows, `cargo run --release -p learnkana`, test pen feel, report problems.
-2. Practice: use the SRS. Add a "Review due" mode (`Progress::due_items`) and a daily summary on Home.
-   Add lesson gating (unlock the next kana row after a quiz is passed; store in `progress.meta`).
-3. Backup UI: Settings buttons for export/import using `Progress::export_json` / `import_json`
-   (needs a file dialog crate such as `rfd`, or a fixed path in the data dir).
-4. Phase 4: lenient handwriting checker in `crates/core` (render reference glyph from the bundled font, compare
-   shapes, ignore stroke order). Needs a font rasterizer crate (e.g. `fontdue` or `ab_glyph`).
-5. Phase 1: `tools/data-builder` for JMdict, KANJIDIC2, KanjiVG, Tatoeba (check licenses, never commit raw data).
-6. Later: audio (Kokoro or similar, female voice), grammar rules (`lindera`), local AI import menu, CI + installer,
-   `THIRD_PARTY_LICENSES.md` and in-app credits page (font license is in `crates/app/ui/fonts/OFL.txt`).
+1. Phase 4: lenient handwriting checker in `crates/core` (render reference glyph from the bundled font via
+   `fontdue` or `ab_glyph`, compare shapes ignoring stroke order/count, friendly feedback in Write page +
+   target kana selector and optional ghost guide).
+2. Phase 1: `tools/data-builder` for JMdict, KANJIDIC2, KanjiVG, Tatoeba (check licenses, never commit raw data).
+3. Phase 3 remaining: editable `content/*.toml` kana/survival lessons + audio (Kokoro or similar, female voice).
+4. Phase 5 & 6: Dictionary/Words/Sentences UI, grammar rules (`lindera`), local AI GGUF import menu.
+5. Later: Phase 7 Kanji, Phase 8 work/study scenarios, Windows CI + installer, `THIRD_PARTY_LICENSES.md` and
+   in-app Credits page (font license is in `crates/app/ui/fonts/OFL.txt`).
+- Also pending whenever owner tests on Windows: verify XP-Pen drawing feel and canvas performance.
 
 ## Rules (short)
 - Offline only. Must run on a clean Windows 10 LTSC (no WebView2, no language packs).

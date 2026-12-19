@@ -1,4 +1,4 @@
-import { LineEdit } from "std-widgets.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { PillButton, Card, AccentSlider } from "widgets.slint";
 
@@ -34,6 +34,9 @@ component OptionButton inherits Rectangle {
 export component PracticePage inherits Rectangle {
     // 0 = setup, 1 = question, 2 = result
     in-out property <int> state: 0;
+    in property <int> due-count: 0;
+    in property <int> hira-unlocked: 1;
+    in property <int> kata-unlocked: 1;
     in property <string> progress-text;
     in property <string> prompt;
     in property <[string]> options;
@@ -44,19 +47,23 @@ export component PracticePage inherits Rectangle {
     in property <int> correct-index: -1;
     in property <string> feedback;
     in property <string> result-text;
+    in property <string> result-note;
     in-out property <string> typed-text;
 
     // Setup choices
     in-out property <int> script-sel: 0;
-    in-out property <float> groups-sel: 5;
+    in-out property <float> groups-sel: 1;
     in-out property <float> count-sel: 10;
     in-out property <bool> typed-sel: false;
 
     callback begin(int, int, int, bool);
+    callback begin-review(bool);
     callback choose(int);
     callback submit-text(string);
     callback next();
     callback quit();
+
+    property <int> unlocked-for-script: root.script-sel == 0 ? root.hira-unlocked : root.kata-unlocked;
 
     VerticalLayout {
         x: 0px;
@@ -76,111 +83,161 @@ export component PracticePage inherits Rectangle {
                 font-weight: 600;
             }
             Text {
-                text: "Quick kana quizzes. Answers feed your spaced-repetition schedule.";
+                text: "Spaced-repetition reviews and kana quizzes.";
                 color: Theme.muted;
                 font-size: Theme.fs(13px);
             }
         }
 
         // ---- Setup ----
-        if root.state == 0: Card {
+        if root.state == 0: ScrollView {
             VerticalLayout {
-                padding: 20px;
                 spacing: 16px;
+                alignment: start;
 
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Alphabet";
-                        color: Theme.muted;
-                        font-size: Theme.fs(13px);
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        PillButton {
-                            text: "Hiragana";
-                            primary: root.script-sel == 0;
-                            clicked => {
-                                root.script-sel = 0;
-                            }
+                // Review due card
+                Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 10px;
+
+                        Text {
+                            text: "Spaced-repetition review";
+                            color: Theme.text;
+                            font-size: Theme.fs(16px);
+                            font-weight: 600;
                         }
-                        PillButton {
-                            text: "Katakana";
-                            primary: root.script-sel == 1;
-                            clicked => {
-                                root.script-sel = 1;
-                            }
+                        Text {
+                            text: root.due-count > 0
+                                ? root.due-count + (root.due-count == 1 ? " kana card is due for review now." : " kana cards are due for review now.")
+                                : "All caught up — no reviews due right now.";
+                            color: Theme.muted;
+                            font-size: Theme.fs(13px);
+                            wrap: word-wrap;
                         }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Rows included: first " + Math.round(root.groups-sel);
-                        color: Theme.muted;
-                        font-size: Theme.fs(13px);
-                    }
-                    AccentSlider {
-                        minimum: 1;
-                        maximum: 20;
-                        step: 1;
-                        max-width: 320px;
-                        value <=> root.groups-sel;
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Questions: " + Math.round(root.count-sel);
-                        color: Theme.muted;
-                        font-size: Theme.fs(13px);
-                    }
-                    AccentSlider {
-                        minimum: 5;
-                        maximum: 30;
-                        step: 1;
-                        max-width: 320px;
-                        value <=> root.count-sel;
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 8px;
-                    Text {
-                        text: "Answer style";
-                        color: Theme.muted;
-                        font-size: Theme.fs(13px);
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        PillButton {
-                            text: "Multiple choice";
-                            primary: !root.typed-sel;
-                            clicked => {
-                                root.typed-sel = false;
-                            }
-                        }
-                        PillButton {
-                            text: "Type the romaji";
-                            primary: root.typed-sel;
-                            clicked => {
-                                root.typed-sel = true;
+                        if root.due-count > 0: HorizontalLayout {
+                            alignment: start;
+                            PillButton {
+                                text: "Review due (" + root.due-count + ")";
+                                primary: true;
+                                clicked => {
+                                    root.begin-review(root.typed-sel);
+                                }
                             }
                         }
                     }
                 }
 
-                HorizontalLayout {
-                    alignment: start;
-                    PillButton {
-                        text: "Start";
-                        primary: true;
-                        clicked => {
-                            root.begin(root.script-sel, Math.round(root.groups-sel), Math.round(root.count-sel), root.typed-sel);
+                // New quiz card
+                Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+
+                        Text {
+                            text: "Kana quiz";
+                            color: Theme.text;
+                            font-size: Theme.fs(16px);
+                            font-weight: 600;
+                        }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Alphabet";
+                                color: Theme.muted;
+                                font-size: Theme.fs(13px);
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                PillButton {
+                                    text: "Hiragana";
+                                    primary: root.script-sel == 0;
+                                    clicked => {
+                                        root.script-sel = 0;
+                                        root.groups-sel = root.hira-unlocked;
+                                    }
+                                }
+                                PillButton {
+                                    text: "Katakana";
+                                    primary: root.script-sel == 1;
+                                    clicked => {
+                                        root.script-sel = 1;
+                                        root.groups-sel = root.kata-unlocked;
+                                    }
+                                }
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Rows included: first " + Math.round(root.groups-sel) + "   (unlocked: " + root.unlocked-for-script + " / 20)";
+                                color: Theme.muted;
+                                font-size: Theme.fs(13px);
+                            }
+                            AccentSlider {
+                                minimum: 1;
+                                maximum: 20;
+                                step: 1;
+                                max-width: 320px;
+                                value <=> root.groups-sel;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Questions: " + Math.round(root.count-sel);
+                                color: Theme.muted;
+                                font-size: Theme.fs(13px);
+                            }
+                            AccentSlider {
+                                minimum: 5;
+                                maximum: 30;
+                                step: 1;
+                                max-width: 320px;
+                                value <=> root.count-sel;
+                            }
+                        }
+
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Answer style";
+                                color: Theme.muted;
+                                font-size: Theme.fs(13px);
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                PillButton {
+                                    text: "Multiple choice";
+                                    primary: !root.typed-sel;
+                                    clicked => {
+                                        root.typed-sel = false;
+                                    }
+                                }
+                                PillButton {
+                                    text: "Type the romaji";
+                                    primary: root.typed-sel;
+                                    clicked => {
+                                        root.typed-sel = true;
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            alignment: start;
+                            PillButton {
+                                text: "Start quiz";
+                                primary: root.due-count == 0;
+                                clicked => {
+                                    root.begin(root.script-sel, Math.round(root.groups-sel), Math.round(root.count-sel), root.typed-sel);
+                                }
+                            }
                         }
                     }
                 }
@@ -300,10 +357,17 @@ export component PracticePage inherits Rectangle {
                     font-weight: 700;
                     horizontal-alignment: center;
                 }
+                if root.result-note != "": Text {
+                    text: root.result-note;
+                    color: Theme.text;
+                    font-size: Theme.fs(14px);
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
                 HorizontalLayout {
                     alignment: center;
                     PillButton {
-                        text: "Practice again";
+                        text: "Done";
                         primary: true;
                         clicked => {
                             root.quit();
