@@ -45,6 +45,10 @@ pub struct Settings {
     pub show_reading: bool,
     pub brush_size: f32,
     pub stabilizer: f32,
+    /// Optional path to a user-downloaded `.gguf` model for offline AI grammar help.
+    pub ai_model_path: String,
+    /// Optional path to `llama-cli` / `llama-cli.exe` (empty = search PATH).
+    pub ai_runner_path: String,
 }
 
 impl Default for Settings {
@@ -59,6 +63,8 @@ impl Default for Settings {
             show_reading: true,
             brush_size: 14.0,
             stabilizer: 0.4,
+            ai_model_path: String::new(),
+            ai_runner_path: String::new(),
         }
     }
 }

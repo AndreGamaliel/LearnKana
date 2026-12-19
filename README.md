@@ -6,8 +6,9 @@ LearnKana is aimed at beginners who want to **work or study in Japan**. It start
 katakana and grows into everyday words, sentences, grammar and kanji. A minimalist, modern interface
 keeps the focus on learning.
 
-> **Status: early development.** The app shell, settings and handwriting canvas exist so far.
-> See [PLAN.md](PLAN.md) for the full roadmap.
+> **Status: MVP code complete (Linux-verified, ready for Windows build & optional data/AI setup).**
+> See [PC_SETUP.md](PC_SETUP.md) for Windows build steps, dataset downloads, and Local AI setup,
+> and [PLAN.md](PLAN.md) for the roadmap.
 
 ## Goals
 
@@ -32,13 +33,19 @@ keeps the focus on learning.
 
 ## Current state
 
-- Sidebar app shell (Home, Kana, Words, Sentences, Dictionary, Practice, Write, Settings)
+- Sidebar app shell (`Home`, `Lessons`, `Kana`, `Words`, `Sentences`, `Dictionary`, `Grammar`, `Practice`, `Write`, `Kanji`, `Settings`)
 - Home daily summary (due cards, studied count, accuracy, unlocked rows)
-- Kana charts (hiragana and katakana), quizzes (multiple choice or typed romaji), SRS review-due mode, and row-by-row unlock progression
-- Offline **Common words**, **Everyday sentences**, and **Dictionary** (SQLite + FTS5 search by English, romaji, kana, or kanji), seeded with editable starter packs in `content/` and ready for a full `dictionary.db`
-- Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast, reading/romaji toggles, and JSON progress backup export/import
+- Editable guided **Lessons** (`content/lessons.toml`) covering Kana, Survival Japanese, N5 Grammar, and Workplace Japanese
+- **Kana** charts (hiragana and katakana), quizzes (multiple choice or typed romaji), SRS review-due mode, and row-by-row unlock progression
+- Offline **Common words**, **Everyday sentences**, and **Dictionary** (SQLite + FTS5 search by English, romaji, kana, or kanji), seeded with editable starter packs in `content/` and ready for a full `dictionary.db` built via `tools/data-builder`
+- **Grammar & Local AI**: offline beginner rule checker (particles, conjugation, polite/casual consistency, romaji input) + built-in menu to import a user-supplied `.gguf` model via `llama-cli` (Vulkan/CPU)
+- **Write**: drawing canvas with adjustable **brush size**, **stabilizer**, optional **ghost trace guide**, target kana selector, and a **lenient readability checker** (ignores stroke order)
+- **Kanji**: starter JLPT N5 kanji reference (`content/starter_kanji.toml`)
+- **Settings**: light/dark/system theme, accent color (presets or hex), text size, high contrast, reading/romaji toggles, JSON progress backup export/import, and in-app Credits
 - Keyboard navigation (Tab, Space/Enter, arrow keys on sliders)
-- Writing canvas with adjustable **brush size**, **stabilizer**, optional **ghost trace guide**, target kana selector, and a **lenient readability checker** (ignores stroke order)
+
+See [PC_SETUP.md](PC_SETUP.md) for Windows 10 LTSC setup, dataset building, and Local AI instructions,
+and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for full license notices.
 
 Pen pressure is not supported yet (the XP-Pen works as a regular pointer).
 
@@ -62,9 +69,14 @@ Run the tests with `cargo test --workspace`.
 ## Project layout
 
 ```
-crates/core   Drawing strokes, stabilizer, rasterizer (UI independent)
-crates/app    Slint user interface and application entry point
-PLAN.md       Plan, architecture and roadmap
+crates/core         Kana, SRS, progress DB, dictionary FTS5, handwriting checker, grammar, local AI
+crates/app          Slint user interface and application entry point
+tools/data-builder  Offline CLI to build dictionary.db from JMdict, KANJIDIC2, and Tatoeba
+content/            Editable TOML lessons, starter words, sentences, and N5 kanji
+PC_SETUP.md         Windows PC build prerequisites, dataset downloads, and Local AI setup
+NEXT.md             Short handoff guide for continuing development
+PLAN.md             Full plan, architecture, and roadmap
+THIRD_PARTY_LICENSES.md  Detailed third-party credits and licenses
 ```
 
 ## License
@@ -88,6 +100,7 @@ Raw datasets, audio and AI models are not stored in this repository.
 | [rusqlite](https://github.com/rusqlite/rusqlite) / SQLite | Local progress database | MIT / public domain |
 | [serde](https://serde.rs), serde_json, [toml](https://github.com/toml-rs/toml), [dirs](https://github.com/soc/dirs-rs) | Settings, starter content, and backups | MIT or Apache-2.0 |
 | [wana_kana](https://crates.io/crates/wana_kana) | Romaji-to-kana search conversion | MIT |
+| [quick-xml](https://github.com/tafia/quick-xml) | Streaming XML parser in `tools/data-builder` | MIT |
 
 The crates these depend on are credited by their respective authors. Run `cargo tree` or see each
 crate's metadata for the full list.

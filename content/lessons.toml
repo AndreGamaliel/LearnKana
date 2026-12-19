@@ -1,0 +1,92 @@
+# Guided beginner lessons (editable without recompiling).
+# Stages follow PLAN.md: 0 Kana -> 1 Survival -> 2 Core N5 Grammar -> 4 Work & Study.
+
+[[lessons]]
+id = "stage0-kana-intro"
+stage = "Stage 0 · Kana"
+title = "How Hiragana and Katakana work"
+summary = "Japanese uses two phonetic alphabets (46 basic sounds each) plus kanji."
+body = """
+Hiragana (ひらがな) is used for native Japanese words and grammar endings (particles, verb endings).
+Katakana (カタカナ) represents the exact same sounds, used mainly for foreign loanwords, names, and signs.
+
+Start with the first row of Hiragana: あ (a), い (i), う (u), え (e), お (o).
+Score 80% on a Practice quiz to unlock the next row, and trace each character in the Write tab.
+"""
+examples = [
+  "あ い う え お  —  a, i, u, e, o (Vowels)",
+  "ありがとう  —  arigatou (Thank you — native word, Hiragana)",
+  "コーヒー  —  koohii (Coffee — loanword, Katakana)",
+]
+
+[[lessons]]
+id = "stage1-greetings"
+stage = "Stage 1 · Survival"
+title = "Polite greetings & self-introduction"
+summary = "Essential phrases for meeting people at work or school in Japan."
+body = """
+In Japan, polite form (です / ます) is your safe default with coworkers, teachers, and strangers.
+When introducing yourself, start with はじめまして (nice to meet you), state your name with
+わたしは [Name] です, and finish with よろしくお願いします.
+"""
+examples = [
+  "おはようございます。 — Good morning. (polite)",
+  "はじめまして。わたしは アンドレ です。 — Nice to meet you. I am Andre.",
+  "よろしく おねがいします。 — Please treat me well / Looking forward to working with you.",
+  "すみません、もういちど おねがいします。 — Excuse me, one more time please.",
+]
+
+[[lessons]]
+id = "stage2-particles"
+stage = "Stage 2 · N5 Grammar"
+title = "Core particles: は, が, を, に, で"
+summary = "Particles follow a noun and mark its role in the sentence."
+body = """
+Unlike English word order, Japanese marks grammar roles with small particles placed AFTER nouns:
+• は (written 'ha', pronounced 'wa'): marks the topic ("As for X...").
+• が (ga): marks the subject, especially with あります/います (existence) and 好き (like).
+• を (written 'wo', pronounced 'o'): marks the direct object of an action.
+• に (ni): marks destination, time, or static location ("at/to").
+• で (de): marks the place where an action happens, or the tool/method ("by/with").
+"""
+examples = [
+  "わたし は がくせい です。 — I am a student. (Topic)",
+  "しつもん が あります。 — I have a question. (Subject)",
+  "みず を のみます。 — I drink water. (Object)",
+  "えき に いきます。 — I go to the station. (Destination)",
+  "でんしゃ で いきます。 — I go by train. (Method)",
+]
+
+[[lessons]]
+id = "stage2-politeness"
+stage = "Stage 2 · N5 Grammar"
+title = "Polite verbs (ます) vs. です"
+summary = "Keep polite sentences consistent and avoid combining ます + です."
+body = """
+Use です after nouns and adjectives, and ます on verbs — never put です right after ます.
+Also never put plain だ after an い-adjective (say おいしいです, never おいしいだ).
+For polite questions, simply add か to the end of a です/ます sentence.
+"""
+examples = [
+  "にほんご を べんきょう します。 — I study Japanese. (Verb + ます)",
+  "これ は なん です か。 — What is this? (Noun + です + か)",
+  "この ラーメン は おいしい です。 — This ramen is delicious. (い-adj + です)",
+]
+
+[[lessons]]
+id = "stage4-workplace"
+stage = "Stage 4 · Work & Study"
+title = "Everyday Japanese at work"
+summary = "High-frequency polite expressions used daily in Japanese offices."
+body = """
+Workplace Japanese values clear confirmation and courtesy. Two phrases you will hear every day are
+お疲れ様でした (otsukaresama deshita — thank you for your hard work) and 確認お願いします
+(kakunin onegaishimasu — please confirm/check this).
+When you don't understand something, asking clearly is always better than guessing.
+"""
+examples = [
+  "おつかれさまでした。 — Thank you for your hard work today.",
+  "かくにん して いただけますか。 — Could you please check this?",
+  "わかりました。すぐ やります。 — Understood. I will do it right away.",
+  "もうすこし ゆっくり はなして ください。 — Please speak a little more slowly.",
+]

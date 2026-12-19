@@ -175,17 +175,16 @@ Work in small phases. Each phase should end in a working build and a short note 
 
 - [~] **Phase 0, Spike (code done, needs Windows/XP-Pen verification):** Cargo workspace, Slint window (light theme, sage-teal accent), pen canvas
       with brush size + stabilizer sliders, undo/clear. Verify smoothness with the XP-Pen on Windows.
-- [ ] **Phase 1, Data pipeline:** `tools/data-builder` builds `dictionary.db` (JMdict, KANJIDIC2, KanjiVG
-      glyph data, Tatoeba subset, N5/N4 lists) and the audio set. Include license metadata.
+- [~] **Phase 1, Data pipeline (code ready, awaiting downloads on PC):** `tools/data-builder` crate parses JMdict, KANJIDIC2, and Tatoeba into `dictionary.db` (tested on offline fixtures; see `PC_SETUP.md`). Audio generation still pending voice choice.
 - [x] **Phase 2, App shell:** sidebar navigation, theming (light/dark/accent), settings, accessibility,
-      `progress.db`, backup/export/import (JSON export/import buttons in Settings).
-- [~] **Phase 3, Kana stage (done: kana tables, chart page, Practice quiz with choice/typed answers, SRS review-due mode, Home daily summary, row unlock gating; TODO: audio, content/*.toml lessons):** charts, audio, lessons from `content/`, SRS, quizzes with gates,
+      `progress.db`, backup/export/import (JSON export/import buttons in Settings), in-app Credits.
+- [~] **Phase 3, Kana stage (done: kana tables, chart page, Practice quiz with choice/typed answers, SRS review-due mode, Home daily summary, row unlock gating, editable `content/lessons.toml` Lessons page; TODO: female offline audio clips):** charts, audio, lessons from `content/`, SRS, quizzes with gates,
       romaji-to-kana typing.
 - [x] **Phase 4, Writing check:** lenient readability checker (`checker.rs` using `fontdue` + normalized Chamfer distance, ignores stroke order/count) + target kana selector, optional ghost guide, and friendly feedback UI + sample-stroke tests.
-- [~] **Phase 5, Words, sentences, dictionary (done: SQLite + FTS5 schema & query logic, starter TOML packs, Words/Sentences/Dictionary UI, romaji/reading toggles; TODO: full JMdict/Tatoeba import via Phase 1 data-builder & word breakdown via lindera).**
-- [ ] **Phase 6, Grammar rules + local AI import menu.**
-- [ ] **Phase 7, Kanji** with stroke animations and tracing.
-- [ ] **Phase 8, Work/study scenario lessons, stats, Windows installer (MSI/NSIS), GitHub Actions CI.**
+- [~] **Phase 5, Words, sentences, dictionary (done: SQLite + FTS5 schema & query logic, starter TOML packs, Words/Sentences/Dictionary UI, romaji/reading toggles; TODO: populate full JMdict/Tatoeba via `tools/data-builder` on PC).**
+- [x] **Phase 6, Grammar rules + local AI import menu:** offline beginner grammar rule checker (`grammar.rs` with romaji normalization), Grammar page, and built-in GGUF + `llama-cli` Vulkan import menu (`ai.rs`).
+- [~] **Phase 7, Kanji (starter N5 Kanji page done from `content/starter_kanji.toml`; TODO: KanjiVG stroke-by-stroke animations & full KANJIDIC2 lookup once built on PC).**
+- [~] **Phase 8, Work/study scenario lessons, stats, Windows installer (MSI/NSIS), GitHub Actions CI (`PC_SETUP.md` + `THIRD_PARTY_LICENSES.md` + Stage 4 workplace starter lesson added; TODO: Windows CI & installer).**
 
 MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 
@@ -218,3 +217,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | 2026-12-19 | Phase 2 done + Phase 3 SRS loop: Review-due mode, Home daily summary, 80% row-unlock gating per script, Settings JSON backup export/import buttons. 28 tests pass, clippy clean. |
 | 2026-12-19 | Phase 4 done: lenient handwriting readability checker (`fontdue` + normalized Chamfer distance), Write page target selector + ghost trace guide + feedback panel. 34 tests pass, clippy clean. |
 | 2026-12-19 | Phase 5 (logic + UI + starter data): SQLite FTS5 `dictionary.rs` (auto-reads `dictionary.db` or falls back to `content/starter_*.toml`), Words/Sentences/Dictionary pages, romaji/reading toggles, `wana_kana` search. 39 tests pass, clippy clean. |
+| 2026-12-19 | Phase 6 + Phase 1 builder + Lessons + Kanji + Docs: `grammar.rs` rule checker, `ai.rs` GGUF/`llama-cli` import menu, `lessons.rs` (`content/lessons.toml`), `kanji.rs` (`content/starter_kanji.toml`), `tools/data-builder` CLI, `PC_SETUP.md`, `THIRD_PARTY_LICENSES.md`, in-app Credits. |

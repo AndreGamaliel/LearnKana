@@ -9,12 +9,15 @@ import { PracticePage } from "practice_page.slint";
 import { WordsPage, WordItem } from "words_page.slint";
 import { SentencesPage, SentenceItem } from "sentences_page.slint";
 import { DictionaryPage } from "dictionary_page.slint";
+import { LessonsPage, LessonItem } from "lessons_page.slint";
+import { KanjiPage, KanjiItem } from "kanji_page.slint";
+import { GrammarPage, GrammarIssueItem } from "grammar_page.slint";
 
 import "fonts/MPLUSRounded1c-Regular.ttf";
 import "fonts/MPLUSRounded1c-Bold.ttf";
 
 // Rust reads and writes the theme through this global.
-export { Theme, KanaRow, KanaCell, WordItem, SentenceItem }
+export { Theme, KanaRow, KanaCell, WordItem, SentenceItem, LessonItem, KanjiItem, GrammarIssueItem }
 
 export component MainWindow inherits Window {
     title: "LearnKana";
@@ -26,7 +29,8 @@ export component MainWindow inherits Window {
     default-font-family: "Rounded Mplus 1c";
 
     in property <string> app-version;
-    // 0 = Home, 1 = Kana, 2 = Words, 3 = Sentences, 4 = Dictionary, 5 = Practice, 6 = Write, 7 = Settings
+    // 0 = Home, 1 = Lessons, 2 = Kana, 3 = Words, 4 = Sentences, 5 = Dictionary,
+    // 6 = Grammar, 7 = Practice, 8 = Write, 9 = Kanji, 10 = Settings
     in-out property <int> page: 0;
 
     // Summary / SRS status
@@ -58,6 +62,23 @@ export component MainWindow inherits Window {
     callback words-topic-selected(string);
     callback sentences-topic-selected(string);
     callback dict-search(string);
+
+    // Lessons, Kanji, Grammar & Local AI
+    in property <[LessonItem]> lessons;
+    in property <[KanjiItem]> kanji-items;
+    in-out property <string> grammar-sentence;
+    in property <bool> grammar-checked: false;
+    in property <string> grammar-register: "—";
+    in property <string> grammar-kana-preview;
+    in property <[GrammarIssueItem]> grammar-issues;
+    in-out property <string> ai-model-path;
+    in-out property <string> ai-runner-path;
+    in property <string> ai-status;
+    in property <bool> ai-busy: false;
+    in property <string> ai-reply;
+    callback grammar-check(string);
+    callback ai-save-config(string, string);
+    callback ai-ask(int, string);
 
     // Practice
     in-out property <int> quiz-state: 0;
@@ -144,12 +165,12 @@ export component MainWindow inherits Window {
         }
 
         VerticalLayout {
-            padding: 16px;
-            spacing: 6px;
+            padding: 14px;
+            spacing: 4px;
 
             VerticalLayout {
                 spacing: 2px;
-                padding-bottom: 20px;
+                padding-bottom: 14px;
                 Text {
                     text: "LearnKana";
                     color: Theme.accent;
@@ -172,53 +193,74 @@ export component MainWindow inherits Window {
                 }
             }
             NavItem {
-                text: "Kana";
+                text: "Lessons";
                 active: root.page == 1;
                 clicked => {
                     root.page = 1;
                 }
             }
             NavItem {
-                text: "Words";
+                text: "Kana";
                 active: root.page == 2;
                 clicked => {
                     root.page = 2;
                 }
             }
             NavItem {
-                text: "Sentences";
+                text: "Words";
                 active: root.page == 3;
                 clicked => {
                     root.page = 3;
                 }
             }
             NavItem {
-                text: "Dictionary";
+                text: "Sentences";
                 active: root.page == 4;
                 clicked => {
                     root.page = 4;
                 }
             }
             NavItem {
-                text: "Practice";
+                text: "Dictionary";
                 active: root.page == 5;
                 clicked => {
                     root.page = 5;
-                    root.refresh-summary();
                 }
             }
             NavItem {
-                text: "Write";
+                text: "Grammar";
                 active: root.page == 6;
                 clicked => {
                     root.page = 6;
                 }
             }
             NavItem {
-                text: "Settings";
+                text: "Practice";
                 active: root.page == 7;
                 clicked => {
                     root.page = 7;
+                    root.refresh-summary();
+                }
+            }
+            NavItem {
+                text: "Write";
+                active: root.page == 8;
+                clicked => {
+                    root.page = 8;
+                }
+            }
+            NavItem {
+                text: "Kanji";
+                active: root.page == 9;
+                clicked => {
+                    root.page = 9;
+                }
+            }
+            NavItem {
+                text: "Settings";
+                active: root.page == 10;
+                clicked => {
+                    root.page = 10;
                 }
             }
 
@@ -248,19 +290,25 @@ export component MainWindow inherits Window {
             hira-unlocked: root.hira-unlocked;
             kata-unlocked: root.kata-unlocked;
             open-review => {
-                root.page = 5;
+                root.page = 7;
                 root.quiz-start-review(false);
             }
             open-practice => {
-                root.page = 5;
+                root.page = 7;
                 root.refresh-summary();
             }
             open-write => {
-                root.page = 6;
+                root.page = 8;
             }
         }
 
-        if root.page == 1: KanaPage {
+        if root.page == 1: LessonsPage {
+            width: root.width - root.sidebar-width;
+            height: root.height;
+            lessons: root.lessons;
+        }
+
+        if root.page == 2: KanaPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             rows: root.kana-rows;
@@ -270,7 +318,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 2: WordsPage {
+        if root.page == 3: WordsPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             topics: root.word-topics;
@@ -287,7 +335,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 3: SentencesPage {
+        if root.page == 4: SentencesPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             topics: root.sentence-topics;
@@ -304,7 +352,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 4: DictionaryPage {
+        if root.page == 5: DictionaryPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             query <=> root.dict-query;
@@ -317,7 +365,31 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 5: PracticePage {
+        if root.page == 6: GrammarPage {
+            width: root.width - root.sidebar-width;
+            height: root.height;
+            sentence <=> root.grammar-sentence;
+            checked: root.grammar-checked;
+            register-text: root.grammar-register;
+            kana-preview: root.grammar-kana-preview;
+            issues: root.grammar-issues;
+            ai-model-path <=> root.ai-model-path;
+            ai-runner-path <=> root.ai-runner-path;
+            ai-status: root.ai-status;
+            ai-busy: root.ai-busy;
+            ai-reply: root.ai-reply;
+            check-grammar(s) => {
+                root.grammar-check(s);
+            }
+            save-ai-config(m, r) => {
+                root.ai-save-config(m, r);
+            }
+            ask-ai(t, s) => {
+                root.ai-ask(t, s);
+            }
+        }
+
+        if root.page == 7: PracticePage {
             width: root.width - root.sidebar-width;
             height: root.height;
             state <=> root.quiz-state;
@@ -357,7 +429,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 6: WritePage {
+        if root.page == 8: WritePage {
             width: root.width - root.sidebar-width;
             height: root.height;
             canvas-image: root.canvas-image;
@@ -405,7 +477,13 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 7: SettingsPage {
+        if root.page == 9: KanjiPage {
+            width: root.width - root.sidebar-width;
+            height: root.height;
+            items: root.kanji-items;
+        }
+
+        if root.page == 10: SettingsPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             app-version: root.app-version;

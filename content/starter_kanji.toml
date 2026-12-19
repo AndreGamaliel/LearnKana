@@ -1,0 +1,218 @@
+# Starter JLPT N5 Kanji (24 high-frequency characters for beginners & work/study in Japan).
+# When full KANJIDIC2 data is built into `dictionary.db`, LearnKana will load it seamlessly.
+
+[[kanji]]
+literal = "日"
+meanings = "day; sun; Japan"
+on_readings = "ニチ, ジツ"
+kun_readings = "ひ, -か"
+strokes = 4
+jlpt = 5
+examples = "日本 (にほん · Japan), 今日 (きょう · today)"
+
+[[kanji]]
+literal = "月"
+meanings = "month; moon"
+on_readings = "ゲツ, ガツ"
+kun_readings = "つき"
+strokes = 4
+jlpt = 5
+examples = "月曜日 (げつようび · Monday), 一月 (いちがつ · January)"
+
+[[kanji]]
+literal = "水"
+meanings = "water"
+on_readings = "スイ"
+kun_readings = "みず"
+strokes = 4
+jlpt = 5
+examples = "水 (みず · water), 水曜日 (すいようび · Wednesday)"
+
+[[kanji]]
+literal = "火"
+meanings = "fire"
+on_readings = "カ"
+kun_readings = "ひ"
+strokes = 4
+jlpt = 5
+examples = "火曜日 (かようび · Tuesday)"
+
+[[kanji]]
+literal = "木"
+meanings = "tree; wood"
+on_readings = "モク, ボク"
+kun_readings = "き"
+strokes = 4
+jlpt = 5
+examples = "木 (き · tree), 木曜日 (もくようび · Thursday)"
+
+[[kanji]]
+literal = "金"
+meanings = "gold; money"
+on_readings = "キン, コン"
+kun_readings = "かね"
+strokes = 8
+jlpt = 5
+examples = "お金 (おかね · money), 金曜日 (きんようび · Friday)"
+
+[[kanji]]
+literal = "土"
+meanings = "earth; soil"
+on_readings = "ド, ト"
+kun_readings = "つち"
+strokes = 3
+jlpt = 5
+examples = "土曜日 (どようび · Saturday)"
+
+[[kanji]]
+literal = "人"
+meanings = "person"
+on_readings = "ジン, ニン"
+kun_readings = "ひと"
+strokes = 2
+jlpt = 5
+examples = "人 (ひと · person), 日本人 (にほんじん · Japanese person)"
+
+[[kanji]]
+literal = "一"
+meanings = "one"
+on_readings = "イチ"
+kun_readings = "ひと-つ"
+strokes = 1
+jlpt = 5
+examples = "一 (いち · one), 一人 (ひとり · one person)"
+
+[[kanji]]
+literal = "二"
+meanings = "two"
+on_readings = "ニ"
+kun_readings = "ふた-つ"
+strokes = 2
+jlpt = 5
+examples = "二 (に · two), 二人 (ふたり · two people)"
+
+[[kanji]]
+literal = "三"
+meanings = "three"
+on_readings = "サン"
+kun_readings = "みっ-つ"
+strokes = 3
+jlpt = 5
+examples = "三 (さん · three), 三月 (さんがつ · March)"
+
+[[kanji]]
+literal = "十"
+meanings = "ten"
+on_readings = "ジュウ"
+kun_readings = "とお"
+strokes = 2
+jlpt = 5
+examples = "十 (じゅう · ten), 十時 (じゅうじ · 10 o'clock)"
+
+[[kanji]]
+literal = "円"
+meanings = "yen; circle"
+on_readings = "エン"
+kun_readings = "まる-い"
+strokes = 4
+jlpt = 5
+examples = "百円 (ひゃくえん · 100 yen)"
+
+[[kanji]]
+literal = "時"
+meanings = "time; hour"
+on_readings = "ジ"
+kun_readings = "とき"
+strokes = 10
+jlpt = 5
+examples = "時間 (じかん · time), 今何時 (いまなんじ · what time now)"
+
+[[kanji]]
+literal = "行"
+meanings = "to go"
+on_readings = "コウ, ギョウ"
+kun_readings = "い-く"
+strokes = 6
+jlpt = 5
+examples = "行く (いく · to go), 銀行 (ぎんこう · bank)"
+
+[[kanji]]
+literal = "来"
+meanings = "to come; next"
+on_readings = "ライ"
+kun_readings = "く-る"
+strokes = 7
+jlpt = 5
+examples = "来る (くる · to come), 来週 (らいしゅう · next week)"
+
+[[kanji]]
+literal = "食"
+meanings = "eat; food"
+on_readings = "ショク"
+kun_readings = "た-べる"
+strokes = 9
+jlpt = 5
+examples = "食べる (たべる · to eat), 食事 (しょくじ · meal)"
+
+[[kanji]]
+literal = "見"
+meanings = "to see; look"
+on_readings = "ケン"
+kun_readings = "み-る"
+strokes = 7
+jlpt = 5
+examples = "見る (みる · to see), 見学 (けんがく · study visit)"
+
+[[kanji]]
+literal = "学"
+meanings = "study; learning"
+on_readings = "ガク"
+kun_readings = "まな-ぶ"
+strokes = 8
+jlpt = 5
+examples = "学校 (がっこう · school), 学生 (がくせい · student)"
+
+[[kanji]]
+literal = "生"
+meanings = "life; birth; student"
+on_readings = "セイ, ショウ"
+kun_readings = "い-きる, う-まれる"
+strokes = 5
+jlpt = 5
+examples = "先生 (せんせい · teacher), 学生 (がくせい · student)"
+
+[[kanji]]
+literal = "仕"
+meanings = "serve; work"
+on_readings = "シ"
+kun_readings = "つか-える"
+strokes = 5
+jlpt = 5
+examples = "仕事 (しごと · work/job)"
+
+[[kanji]]
+literal = "会"
+meanings = "meet; association"
+on_readings = "カイ"
+kun_readings = "あ-う"
+strokes = 6
+jlpt = 5
+examples = "会社 (かいしゃ · company), 会議 (かいぎ · meeting)"
+
+[[kanji]]
+literal = "社"
+meanings = "company; shrine"
+on_readings = "シャ"
+kun_readings = "やしろ"
+strokes = 7
+jlpt = 5
+examples = "会社 (かいしゃ · company), 社員 (しゃいん · employee)"
+
+[[kanji]]
+literal = "駅"
+meanings = "train station"
+on_readings = "エキ"
+kun_readings = ""
+strokes = 14
+jlpt = 5
+examples = "駅 (えき · station), 東京駅 (とうきょうえき · Tokyo Station)"

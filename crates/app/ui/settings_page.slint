@@ -271,23 +271,30 @@ export component SettingsPage inherits Rectangle {
                 }
             }
 
-            // About
+            // About & Credits
             Card {
                 VerticalLayout {
                     padding: 20px;
-                    spacing: 6px;
+                    spacing: 8px;
                     SectionTitle {
-                        text: "About";
+                        text: "About & Credits";
                     }
                     Text {
-                        text: "LearnKana " + root.app-version;
+                        text: "LearnKana " + root.app-version + "  ·  GNU GPL-3.0-or-later";
                         color: Theme.text;
                         font-size: Theme.fs(14px);
+                        font-weight: 600;
                     }
                     Text {
-                        text: "Free and open source (GPL-3.0). Credits and data licenses are listed in the README on GitHub.";
+                        text: "Built with Slint (GPL-3.0), tiny-skia (BSD-3-Clause), fontdue (MIT/Apache-2.0), Rounded M+ 1c font (SIL OFL 1.1), SQLite / rusqlite (MIT/Public Domain), wana_kana (MIT), and serde/toml (MIT/Apache-2.0).";
                         color: Theme.muted;
-                        font-size: Theme.fs(13px);
+                        font-size: Theme.fs(12px);
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "Optional external data (built locally via data-builder, not bundled): JMdict & KANJIDIC2 by EDRDG (CC BY-SA 4.0), KanjiVG by Ulrich Apel (CC BY-SA 3.0), Tatoeba (CC BY 2.0 FR). Local AI models use their respective authors' licenses. See THIRD_PARTY_LICENSES.md for full notices.";
+                        color: Theme.muted;
+                        font-size: Theme.fs(12px);
                         wrap: word-wrap;
                     }
                 }

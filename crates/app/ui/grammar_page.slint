@@ -1,0 +1,279 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PillButton, Card } from "widgets.slint";
+
+export struct GrammarIssueItem {
+    is-error: bool,
+    title: string,
+    explanation: string,
+    suggestion: string,
+}
+
+export component GrammarPage inherits Rectangle {
+    in-out property <string> sentence;
+    in property <bool> checked: false;
+    in property <string> register-text: "—";
+    in property <string> kana-preview;
+    in property <[GrammarIssueItem]> issues;
+
+    // Local AI (GGUF) import & output
+    in-out property <string> ai-model-path;
+    in-out property <string> ai-runner-path;
+    in property <string> ai-status;
+    in property <bool> ai-busy: false;
+    in property <string> ai-reply;
+
+    callback check-grammar(string);
+    callback save-ai-config(string, string);
+    // 0 = Explain, 1 = Why is this wrong, 2 = Make polite
+    callback ask-ai(int, string);
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Grammar & Local AI";
+                    color: Theme.text;
+                    font-size: Theme.fs(24px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Offline rule checker for beginner mistakes, plus an optional local GGUF AI tutor.";
+                    color: Theme.muted;
+                    font-size: Theme.fs(13px);
+                }
+            }
+
+            // Input & Rule Checker
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Check a Japanese sentence (or type romaji)";
+                        color: Theme.text;
+                        font-size: Theme.fs(15px);
+                        font-weight: 600;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        LineEdit {
+                            text <=> root.sentence;
+                            placeholder-text: "e.g. わたしわ学生です。 or watashi wa gakusei desu";
+                            font-size: Theme.fs(16px);
+                            accepted(t) => {
+                                root.check-grammar(t);
+                            }
+                        }
+                        PillButton {
+                            text: "Check";
+                            primary: true;
+                            clicked => {
+                                root.check-grammar(root.sentence);
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Text {
+                            text: "Try:";
+                            color: Theme.muted;
+                            font-size: Theme.fs(12px);
+                            vertical-alignment: center;
+                        }
+                        for sample in ["わたしわ学生です。", "水を飲みますです。", "これは美味しいだ。", "これは本です？"]: PillButton {
+                            text: sample;
+                            clicked => {
+                                root.sentence = sample;
+                                root.check-grammar(sample);
+                            }
+                        }
+                    }
+
+                    if root.checked: VerticalLayout {
+                        spacing: 10px;
+
+                        Text {
+                            text: "Style: " + root.register-text + (root.kana-preview != "" ? "    ·    Kana: " + root.kana-preview : "");
+                            color: Theme.muted;
+                            font-size: Theme.fs(13px);
+                            wrap: word-wrap;
+                        }
+
+                        if root.issues.length == 0: Rectangle {
+                            border-radius: 10px;
+                            background: #4caf8a28;
+                            border-width: 1px;
+                            border-color: #4caf8a;
+                            VerticalLayout {
+                                padding: 12px;
+                                Text {
+                                    text: "Looks good! No common beginner grammar mistakes found.";
+                                    color: Theme.text;
+                                    font-size: Theme.fs(14px);
+                                }
+                            }
+                        }
+
+                        for issue in root.issues: Rectangle {
+                            border-radius: 10px;
+                            background: issue.is-error ? #d9a44128 : Theme.bg;
+                            border-width: 1px;
+                            border-color: issue.is-error ? #d9a441 : Theme.border;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 4px;
+                                Text {
+                                    text: issue.title;
+                                    color: Theme.text;
+                                    font-size: Theme.fs(14px);
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                                Text {
+                                    text: issue.explanation;
+                                    color: Theme.muted;
+                                    font-size: Theme.fs(13px);
+                                    wrap: word-wrap;
+                                }
+                                if issue.suggestion != "": Text {
+                                    text: "Suggestion: " + issue.suggestion;
+                                    color: Theme.accent;
+                                    font-size: Theme.fs(13px);
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Local AI (GGUF) import & actions
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    Text {
+                        text: "Local AI Tutor (Optional · Offline GGUF)";
+                        color: Theme.text;
+                        font-size: Theme.fs(16px);
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "Import your own .gguf model (e.g. Qwen2.5-7B Q4_K_M ~4.7 GB for your RX 5700 XT) and llama-cli from llama.cpp Vulkan releases. Models are never bundled — see PC_SETUP.md for links.";
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                        wrap: word-wrap;
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "GGUF model file path";
+                            color: Theme.muted;
+                            font-size: Theme.fs(12px);
+                        }
+                        LineEdit {
+                            text <=> root.ai-model-path;
+                            placeholder-text: "e.g. C:\\Models\\qwen2.5-7b-instruct-q4_k_m.gguf";
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "llama-cli executable path (leave blank if llama-cli is in PATH)";
+                            color: Theme.muted;
+                            font-size: Theme.fs(12px);
+                        }
+                        LineEdit {
+                            text <=> root.ai-runner-path;
+                            placeholder-text: "e.g. C:\\Tools\\llama-cpp\\llama-cli.exe";
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        PillButton {
+                            text: "Validate & Save model";
+                            clicked => {
+                                root.save-ai-config(root.ai-model-path, root.ai-runner-path);
+                            }
+                        }
+                    }
+
+                    if root.ai-status != "": Text {
+                        text: root.ai-status;
+                        color: Theme.accent;
+                        font-size: Theme.fs(13px);
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton {
+                            text: root.ai-busy ? "Thinking..." : "Explain sentence";
+                            primary: true;
+                            clicked => {
+                                if (!root.ai-busy) {
+                                    root.ask-ai(0, root.sentence);
+                                }
+                            }
+                        }
+                        PillButton {
+                            text: "Why is this wrong?";
+                            clicked => {
+                                if (!root.ai-busy) {
+                                    root.ask-ai(1, root.sentence);
+                                }
+                            }
+                        }
+                        PillButton {
+                            text: "Make polite (work)";
+                            clicked => {
+                                if (!root.ai-busy) {
+                                    root.ask-ai(2, root.sentence);
+                                }
+                            }
+                        }
+                    }
+
+                    if root.ai-reply != "": Rectangle {
+                        border-radius: 10px;
+                        background: Theme.bg;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 14px;
+                            Text {
+                                text: root.ai-reply;
+                                color: Theme.text;
+                                font-size: Theme.fs(14px);
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

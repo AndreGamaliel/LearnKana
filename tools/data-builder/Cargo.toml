@@ -1,0 +1,13 @@
+[package]
+name = "learnkana-data-builder"
+description = "Offline database builder for LearnKana (JMdict, KANJIDIC2, Tatoeba -> dictionary.db)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+learnkana-core = { path = "../../crates/core" }
+quick-xml = "0.37"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+wana_kana = "5.0.1"

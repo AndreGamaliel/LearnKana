@@ -1,0 +1,96 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card } from "widgets.slint";
+
+export struct LessonItem {
+    stage: string,
+    title: string,
+    summary: string,
+    body: string,
+    examples: [string],
+}
+
+export component LessonsPage inherits Rectangle {
+    in property <[LessonItem]> lessons;
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 14px;
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "Lessons";
+                color: Theme.text;
+                font-size: Theme.fs(24px);
+                font-weight: 600;
+            }
+            Text {
+                text: "Guided beginner path for work and study in Japan (editable in content/lessons.toml).";
+                color: Theme.muted;
+                font-size: Theme.fs(13px);
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 14px;
+                alignment: start;
+
+                for lesson in root.lessons: Card {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 10px;
+
+                        Text {
+                            text: lesson.stage;
+                            color: Theme.accent;
+                            font-size: Theme.fs(12px);
+                            font-weight: 600;
+                        }
+                        Text {
+                            text: lesson.title;
+                            color: Theme.text;
+                            font-size: Theme.fs(18px);
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: lesson.summary;
+                            color: Theme.muted;
+                            font-size: Theme.fs(13px);
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: lesson.body;
+                            color: Theme.text;
+                            font-size: Theme.fs(14px);
+                            wrap: word-wrap;
+                        }
+
+                        if lesson.examples.length > 0: Rectangle {
+                            border-radius: 10px;
+                            background: Theme.bg;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 6px;
+                                for ex in lesson.examples: Text {
+                                    text: "•  " + ex;
+                                    color: Theme.text;
+                                    font-size: Theme.fs(13px);
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,10 +1,13 @@
 slint::include_modules!();
 
 use learnkana_core::{
+    ai::{self, AiTask},
     canvas::Canvas,
     checker::{HandwritingChecker, Verdict},
     dictionary::{Dictionary, SentenceEntry, WordEntry},
+    grammar::{self, Severity},
     kana::{self, Kana, Script},
+    kanji, lessons,
     progress::Progress,
     session::{Session, SessionKind},
     settings::{parse_hex, to_hex, Settings, ThemeMode},
@@ -214,6 +217,45 @@ fn topics_model(mut list: Vec<String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(items))
 }
 
+fn lessons_model() -> ModelRc<LessonItem> {
+    let items: Vec<LessonItem> = lessons::load_lessons()
+        .into_iter()
+        .map(|l| {
+            let examples: Vec<SharedString> = l.examples.into_iter().map(Into::into).collect();
+            LessonItem {
+                stage: l.stage.into(),
+                title: l.title.into(),
+                summary: l.summary.into(),
+                body: l.body.trim().into(),
+                examples: ModelRc::new(VecModel::from(examples)),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+fn kanji_model() -> ModelRc<KanjiItem> {
+    let items: Vec<KanjiItem> = kanji::load_starter_kanji()
+        .into_iter()
+        .map(|k| {
+            let meta = if k.jlpt > 0 {
+                format!("JLPT N{} · {} strokes", k.jlpt, k.strokes)
+            } else {
+                format!("{} strokes", k.strokes)
+            };
+            KanjiItem {
+                literal: k.literal.into(),
+                meanings: k.meanings.into(),
+                on_readings: k.on_readings.into(),
+                kun_readings: k.kun_readings.into(),
+                meta: meta.into(),
+                examples: k.examples.into(),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     let canvas = Rc::new(RefCell::new(Canvas::new(CANVAS_SIZE)));
@@ -240,6 +282,15 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_show_guide(settings.show_guide);
     ui.set_show_reading(settings.show_reading);
     ui.set_show_romaji(settings.show_romaji);
+    ui.set_ai_model_path(settings.ai_model_path.clone().into());
+    ui.set_ai_runner_path(settings.ai_runner_path.clone().into());
+    if !settings.ai_model_path.is_empty() {
+        let status = match ai::validate_gguf(std::path::Path::new(&settings.ai_model_path)) {
+            Ok(bytes) => format!("Model ready ({:.2} GB).", bytes as f64 / 1_073_741_824.0),
+            Err(e) => e,
+        };
+        ui.set_ai_status(status.into());
+    }
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     {
@@ -268,6 +319,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 show_romaji: ui.get_show_romaji(),
                 brush_size: ui.get_brush_size(),
                 stabilizer: ui.get_stabilizer(),
+                ai_model_path: ui.get_ai_model_path().to_string(),
+                ai_runner_path: ui.get_ai_runner_path().to_string(),
             }
             .sanitized();
             if let Some(p) = &path {
@@ -290,6 +343,85 @@ fn main() -> Result<(), slint::PlatformError> {
                     .set_accent_base(Color::from_rgb_u8(r, g, b));
                 save();
             }
+        });
+    }
+
+    // Lessons & Kanji
+    ui.set_lessons(lessons_model());
+    ui.set_kanji_items(kanji_model());
+
+    // Grammar & Local AI
+    {
+        let ui_w = ui.as_weak();
+        ui.on_grammar_check(move |sentence| {
+            let ui = ui_w.unwrap();
+            let report = grammar::check(&sentence);
+            let issues: Vec<GrammarIssueItem> = report
+                .issues
+                .into_iter()
+                .map(|i| GrammarIssueItem {
+                    is_error: i.severity == Severity::Error,
+                    title: i.title.into(),
+                    explanation: i.explanation.into(),
+                    suggestion: i.suggestion.into(),
+                })
+                .collect();
+            ui.set_grammar_checked(true);
+            ui.set_grammar_register(report.register.into());
+            ui.set_grammar_kana_preview(report.kana_preview.into());
+            ui.set_grammar_issues(ModelRc::new(VecModel::from(issues)));
+        });
+    }
+    {
+        let (ui_w, save) = (ui.as_weak(), save.clone());
+        ui.on_ai_save_config(move |model, runner| {
+            let ui = ui_w.unwrap();
+            let m = model.trim().to_string();
+            let r = runner.trim().to_string();
+            ui.set_ai_model_path(m.clone().into());
+            ui.set_ai_runner_path(r.into());
+            let status = if m.is_empty() {
+                "Cleared model path.".to_string()
+            } else {
+                match ai::validate_gguf(std::path::Path::new(&m)) {
+                    Ok(bytes) => {
+                        format!("Saved! Valid GGUF model ({:.2} GB).", bytes as f64 / 1_073_741_824.0)
+                    }
+                    Err(e) => format!("Saved path, but: {e}"),
+                }
+            };
+            ui.set_ai_status(status.into());
+            save();
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_ai_ask(move |task_idx, sentence| {
+            let ui = ui_w.unwrap();
+            let model = ui.get_ai_model_path().to_string();
+            let runner = ui.get_ai_runner_path().to_string();
+            let task = match task_idx {
+                1 => AiTask::FixMistakes,
+                2 => AiTask::MakePolite,
+                _ => AiTask::Explain,
+            };
+            ui.set_ai_busy(true);
+            ui.set_ai_reply("Running local model...".into());
+            let ui_reply = ui.as_weak();
+            let sentence = sentence.to_string();
+            std::thread::spawn(move || {
+                let res = ai::run_local_ai(&model, &runner, task, &sentence);
+                let text = match res {
+                    Ok(ans) => ans,
+                    Err(e) => e,
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_reply.upgrade() {
+                        ui.set_ai_busy(false);
+                        ui.set_ai_reply(text.into());
+                    }
+                });
+            });
         });
     }
 

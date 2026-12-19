@@ -1,0 +1,106 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card } from "widgets.slint";
+
+export struct KanjiItem {
+    literal: string,
+    meanings: string,
+    on-readings: string,
+    kun-readings: string,
+    meta: string,
+    examples: string,
+}
+
+export component KanjiPage inherits Rectangle {
+    in property <[KanjiItem]> items;
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 14px;
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "Kanji";
+                color: Theme.text;
+                font-size: Theme.fs(24px);
+                font-weight: 600;
+            }
+            Text {
+                text: "Starter JLPT N5 kanji (content/starter_kanji.toml). Full KANJIDIC2 & KanjiVG animations load once built on PC.";
+                color: Theme.muted;
+                font-size: Theme.fs(13px);
+                wrap: word-wrap;
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+
+                for k in root.items: Card {
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 18px;
+
+                        Rectangle {
+                            width: 76px;
+                            height: 76px;
+                            border-radius: 14px;
+                            background: Theme.bg;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            Text {
+                                text: k.literal;
+                                color: Theme.text;
+                                font-size: Theme.fs(44px);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            Text {
+                                text: k.meanings;
+                                color: Theme.text;
+                                font-size: Theme.fs(16px);
+                                font-weight: 600;
+                                wrap: word-wrap;
+                            }
+                            if k.on-readings != "": Text {
+                                text: "On: " + k.on-readings + (k.kun-readings != "" ? "    ·    Kun: " + k.kun-readings : "");
+                                color: Theme.accent;
+                                font-size: Theme.fs(13px);
+                                wrap: word-wrap;
+                            }
+                            if k.on-readings == "" && k.kun-readings != "": Text {
+                                text: "Kun: " + k.kun-readings;
+                                color: Theme.accent;
+                                font-size: Theme.fs(13px);
+                                wrap: word-wrap;
+                            }
+                            if k.examples != "": Text {
+                                text: k.examples;
+                                color: Theme.muted;
+                                font-size: Theme.fs(13px);
+                                wrap: word-wrap;
+                            }
+                            Text {
+                                text: k.meta;
+                                color: Theme.muted;
+                                font-size: Theme.fs(11px);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
