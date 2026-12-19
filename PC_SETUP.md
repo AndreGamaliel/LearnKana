@@ -8,14 +8,37 @@ tutor on your AMD RX 5700 XT (8 GB VRAM, 32 GB RAM).
 
 ## 1. Required Build Tools (Windows 10 LTSC 2021)
 
-1. **Git for Windows**: https://git-scm.com/download/win
-2. **Visual Studio Build Tools 2022**: https://visualstudio.microsoft.com/visual-cpp-build-tools/
-   - Select the **"Desktop development with C++"** workload (includes MSVC + Windows 10/11 SDK).
-3. **Rust (rustup, MSVC toolchain)**: https://rustup.rs/
-   - Choose the default `stable-x86_64-pc-windows-msvc` target.
+### Agent Pre-flight Check (run in PowerShell first)
+```powershell
+git --version
+rustc --version
+cargo --version
+rustup target list --installed
+# Check for MSVC C++ linker (Visual Studio Build Tools)
+& "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+# Optional: check Vulkan runtime (for RX 5700 XT Local AI via llama.cpp)
+if (Get-Command vulkaninfo -ErrorAction SilentlyContinue) { "Vulkan OK" } else { "Vulkan CLI not in PATH (AMD Adrenalin driver still provides vulkan-1.dll)" }
+```
 
-> You do **not** need WebView2, Microsoft Store, Windows Japanese TTS/Ink language packs, Node.js,
-> CMake, or the Vulkan SDK just to build and run LearnKana.
+### Install Anything Missing (LTSC-safe — no Microsoft Store / `winget` required)
+
+1. **Git for Windows** (if `git` is missing):
+   - https://git-scm.com/download/win
+2. **Visual Studio Build Tools 2022** (if `vswhere` returns empty):
+   - https://visualstudio.microsoft.com/visual-cpp-build-tools/
+   - Select the **"Desktop development with C++"** workload (`Microsoft.VisualStudio.Workload.VCTools` — includes MSVC C++ compiler + Windows 10/11 SDK).
+   - CLI silent install option (if agent downloads `vs_buildtools.exe`):
+     ```powershell
+     .\vs_buildtools.exe --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended
+     ```
+3. **Rust (`rustup`, MSVC toolchain)** (if `rustc`/`cargo` is missing):
+   - https://rustup.rs/ (download `rustup-init.exe`)
+   - Choose the default `stable-x86_64-pc-windows-msvc` toolchain.
+   - Restart the terminal after install so `%USERPROFILE%\.cargo\bin` is in `PATH`.
+4. **Disk & RAM:** ~3–4 GB free for Rust `target/` build cache (+ ~5 GB if downloading a 7B GGUF model + ~200 MB if building full `dictionary.db`).
+
+> You do **not** need WebView2, Microsoft Store, `winget`, Windows Japanese TTS/Ink language packs,
+> Node.js, CMake, or the Vulkan SDK just to build and run LearnKana.
 
 ---
 
