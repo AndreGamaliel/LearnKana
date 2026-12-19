@@ -1,0 +1,108 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PillButton } from "widgets.slint";
+
+export struct KanaCell {
+    glyph: string,
+    romaji: string,
+}
+
+export struct KanaRow {
+    name: string,
+    cells: [KanaCell],
+}
+
+export component KanaPage inherits Rectangle {
+    in property <[KanaRow]> rows;
+    in-out property <int> script: 0;
+    // 0 = hiragana, 1 = katakana
+    callback script-changed(int);
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 16px;
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "Kana";
+                color: Theme.text;
+                font-size: Theme.fs(24px);
+                font-weight: 600;
+            }
+            Text {
+                text: "The Japanese alphabets. Learn them in order, row by row.";
+                color: Theme.muted;
+                font-size: Theme.fs(13px);
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            PillButton {
+                text: "Hiragana  ひらがな";
+                primary: root.script == 0;
+                clicked => {
+                    root.script = 0;
+                    root.script-changed(0);
+                }
+            }
+            PillButton {
+                text: "Katakana  カタカナ";
+                primary: root.script == 1;
+                clicked => {
+                    root.script = 1;
+                    root.script-changed(1);
+                }
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 16px;
+                alignment: start;
+                for row in root.rows: VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: row.name;
+                        color: Theme.muted;
+                        font-size: Theme.fs(12px);
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        for cell in row.cells: Rectangle {
+                            width: 72px;
+                            height: 82px;
+                            background: Theme.card;
+                            border-radius: 14px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: cell.glyph;
+                                    color: Theme.text;
+                                    font-size: Theme.fs(32px);
+                                    horizontal-alignment: center;
+                                }
+                                Text {
+                                    text: cell.romaji;
+                                    color: Theme.accent;
+                                    font-size: Theme.fs(12px);
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

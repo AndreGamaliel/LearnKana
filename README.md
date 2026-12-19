@@ -32,7 +32,8 @@ keeps the focus on learning.
 
 ## Current state
 
-- Sidebar app shell (Home, Write, Settings)
+- Sidebar app shell (Home, Kana, Practice, Write, Settings)
+- Kana charts (hiragana and katakana) and quick quizzes (multiple choice or typed romaji) with a spaced-repetition schedule saved locally
 - Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast. Saved automatically.
 - Keyboard navigation (Tab, Space/Enter, arrow keys on sliders)
 - Writing canvas with adjustable **brush size** and a **stabilizer** (lazy-brush rope plus curve smoothing)
@@ -81,6 +82,9 @@ Raw datasets, audio and AI models are not stored in this repository.
 |---|---|---|
 | [Slint](https://slint.dev) | Native UI toolkit | GPL-3.0 (used under its GPLv3 option) |
 | [tiny-skia](https://github.com/linebender/tiny-skia) | Software rasterizer for the writing canvas | BSD-3-Clause |
+| [Rounded M+ 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c) by the M+ FONTS Project | UI and kana font (bundled) | SIL Open Font License 1.1 |
+| [rusqlite](https://github.com/rusqlite/rusqlite) / SQLite | Local progress database | MIT / public domain |
+| [serde](https://serde.rs), serde_json, [dirs](https://github.com/soc/dirs-rs) | Settings and backups | MIT or Apache-2.0 |
 
 The crates these depend on are credited by their respective authors. Run `cargo tree` or see each
 crate's metadata for the full list.
@@ -101,7 +105,7 @@ as each feature lands. Please check each project for its exact current terms.
 | [rodio](https://github.com/RustAudio/rodio) | Audio playback | MIT or Apache-2.0 |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | Candidate for generating female Japanese voice clips (a final choice is still pending a listening test and license review) | Apache-2.0 |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp) | Running the optional local AI model | MIT |
-| [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP) | Japanese UI font | SIL Open Font License 1.1 |
+| [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP) | Optional extra Japanese font | SIL Open Font License 1.1 |
 
 AI models are never bundled. If you import one, its license is between you and the model's authors.
 

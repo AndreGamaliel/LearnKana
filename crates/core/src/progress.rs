@@ -185,6 +185,15 @@ impl Progress {
         Ok(())
     }
 
+    /// Record the result of a review: update stats and the SRS card.
+    pub fn review_item(&self, item: &str, correct: bool, now: i64) -> Result<()> {
+        use crate::srs::Rating;
+        self.record_answer(item, correct)?;
+        let mut card = self.get_card(item)?.unwrap_or_else(|| Card::new(now));
+        card.review(if correct { Rating::Good } else { Rating::Again }, now);
+        self.save_card(item, &card)
+    }
+
     pub fn default_path() -> Option<std::path::PathBuf> {
         dirs::data_dir().map(|d| d.join("LearnKana").join("progress.db"))
     }
@@ -220,6 +229,17 @@ mod tests {
         p.set_meta("k", "1").unwrap();
         p.set_meta("k", "2").unwrap();
         assert_eq!(p.get_meta("k").unwrap().as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn review_item_updates_card_and_stats() {
+        let p = Progress::open_in_memory().unwrap();
+        p.review_item("hira:あ", true, 1000).unwrap();
+        p.review_item("hira:あ", false, 2000).unwrap();
+        assert_eq!(p.stats("hira:あ").unwrap(), (1, 1));
+        let c = p.get_card("hira:あ").unwrap().unwrap();
+        assert_eq!(c.lapses, 1);
+        assert!(c.due > 2000);
     }
 
     #[test]

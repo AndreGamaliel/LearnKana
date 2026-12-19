@@ -4,9 +4,14 @@ import { NavItem } from "widgets.slint";
 import { HomePage } from "home_page.slint";
 import { WritePage } from "write_page.slint";
 import { SettingsPage } from "settings_page.slint";
+import { KanaPage, KanaRow, KanaCell } from "kana_page.slint";
+import { PracticePage } from "practice_page.slint";
+
+import "fonts/MPLUSRounded1c-Regular.ttf";
+import "fonts/MPLUSRounded1c-Bold.ttf";
 
 // Rust reads and writes the theme through this global.
-export { Theme }
+export { Theme, KanaRow, KanaCell }
 
 export component MainWindow inherits Window {
     title: "LearnKana";
@@ -15,10 +20,35 @@ export component MainWindow inherits Window {
     min-width: 960px;
     min-height: 660px;
     background: Theme.bg;
+    default-font-family: "Rounded Mplus 1c";
 
     in property <string> app-version;
-    // 0 = Home, 1 = Write, 2 = Settings
+    // 0 = Home, 1 = Kana, 2 = Practice, 3 = Write, 4 = Settings
     in-out property <int> page: 0;
+
+    // Kana chart
+    in property <[KanaRow]> kana-rows;
+    in-out property <int> kana-script: 0;
+    callback kana-script-changed(int);
+
+    // Practice
+    in-out property <int> quiz-state: 0;
+    in property <string> quiz-progress;
+    in property <string> quiz-prompt;
+    in property <[string]> quiz-options;
+    in property <bool> quiz-typed;
+    in property <bool> quiz-answered;
+    in property <bool> quiz-last-correct;
+    in property <int> quiz-chosen: -1;
+    in property <int> quiz-correct-index: -1;
+    in property <string> quiz-feedback;
+    in property <string> quiz-result;
+    in-out property <string> quiz-typed-text;
+    callback quiz-start(int, int, int, bool);
+    callback quiz-choose(int);
+    callback quiz-submit-text(string);
+    callback quiz-next();
+    callback quiz-quit();
 
     in property <image> canvas-image;
     in-out property <float> brush-size: 14;
@@ -94,17 +124,31 @@ export component MainWindow inherits Window {
                 }
             }
             NavItem {
-                text: "Write";
+                text: "Kana";
                 active: root.page == 1;
                 clicked => {
                     root.page = 1;
                 }
             }
             NavItem {
-                text: "Settings";
+                text: "Practice";
                 active: root.page == 2;
                 clicked => {
                     root.page = 2;
+                }
+            }
+            NavItem {
+                text: "Write";
+                active: root.page == 3;
+                clicked => {
+                    root.page = 3;
+                }
+            }
+            NavItem {
+                text: "Settings";
+                active: root.page == 4;
+                clicked => {
+                    root.page = 4;
                 }
             }
 
@@ -129,11 +173,53 @@ export component MainWindow inherits Window {
             width: root.width - root.sidebar-width;
             height: root.height;
             open-write => {
-                root.page = 1;
+                root.page = 3;
             }
         }
 
-        if root.page == 1: WritePage {
+        if root.page == 1: KanaPage {
+            width: root.width - root.sidebar-width;
+            height: root.height;
+            rows: root.kana-rows;
+            script <=> root.kana-script;
+            script-changed(i) => {
+                root.kana-script-changed(i);
+            }
+        }
+
+        if root.page == 2: PracticePage {
+            width: root.width - root.sidebar-width;
+            height: root.height;
+            state <=> root.quiz-state;
+            progress-text: root.quiz-progress;
+            prompt: root.quiz-prompt;
+            options: root.quiz-options;
+            typed: root.quiz-typed;
+            answered: root.quiz-answered;
+            last-correct: root.quiz-last-correct;
+            chosen: root.quiz-chosen;
+            correct-index: root.quiz-correct-index;
+            feedback: root.quiz-feedback;
+            result-text: root.quiz-result;
+            typed-text <=> root.quiz-typed-text;
+            begin(a, b, c, d) => {
+                root.quiz-start(a, b, c, d);
+            }
+            choose(i) => {
+                root.quiz-choose(i);
+            }
+            submit-text(t) => {
+                root.quiz-submit-text(t);
+            }
+            next => {
+                root.quiz-next();
+            }
+            quit => {
+                root.quiz-quit();
+            }
+        }
+
+        if root.page == 3: WritePage {
             width: root.width - root.sidebar-width;
             height: root.height;
             canvas-image: root.canvas-image;
@@ -160,7 +246,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 2: SettingsPage {
+        if root.page == 4: SettingsPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             app-version: root.app-version;

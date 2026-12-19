@@ -43,7 +43,7 @@ CI (GitHub Actions `windows-latest`). Do not rely on Windows-only APIs without a
 | Storage | SQLite via `rusqlite` (bundled): `dictionary.db` (read-only) + `progress.db` (user data) |
 | Japanese NLP | `lindera` with embedded IPADIC |
 | Romaji to kana | `wana_kana` crate (typing without a Japanese IME) |
-| SRS | `fsrs` crate |
+| SRS | Own SM-2 style scheduler in `core/src/srs.rs` (the `fsrs` crate pulls in heavy ML dependencies; can revisit) |
 | Audio playback | `rodio` (bundled pre-generated clips) |
 | Local AI (optional) | `llama.cpp` bindings (Vulkan backend), user imports a GGUF file via in-app menu |
 | Data pipeline | Separate Rust crate/binary (`tools/data-builder`) that downloads and builds the DB |
@@ -177,9 +177,9 @@ Work in small phases. Each phase should end in a working build and a short note 
       with brush size + stabilizer sliders, undo/clear. Verify smoothness with the XP-Pen on Windows.
 - [ ] **Phase 1, Data pipeline:** `tools/data-builder` builds `dictionary.db` (JMdict, KANJIDIC2, KanjiVG
       glyph data, Tatoeba subset, N5/N4 lists) and the audio set. Include license metadata.
-- [~] **Phase 2, App shell (done: sidebar, themes, accent, text size, high contrast, settings.json, keyboard focus; TODO: progress.db, backup/export/import):** sidebar navigation, theming (light/dark/accent), settings, accessibility,
+- [~] **Phase 2, App shell (done: sidebar, themes, accent, text size, high contrast, settings.json, keyboard focus, progress.db + JSON export/import in core; TODO: backup buttons in Settings UI):** sidebar navigation, theming (light/dark/accent), settings, accessibility,
       `progress.db`, backup/export/import.
-- [ ] **Phase 3, Kana stage:** charts, audio, lessons from `content/`, SRS, quizzes with gates,
+- [~] **Phase 3, Kana stage (done: kana tables, chart page, Practice quiz with choice/typed answers, SRS + stats saved; TODO: audio, lesson gating, review-due mode, content/*.toml lessons):** charts, audio, lessons from `content/`, SRS, quizzes with gates,
       romaji-to-kana typing.
 - [ ] **Phase 4, Writing check:** lenient readability checker + feedback UI + tests with recorded strokes.
 - [ ] **Phase 5, Words, sentences, dictionary.**
@@ -214,3 +214,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | 2026-12-19 | Plan written. Folder created. No code yet. |
 | 2026-12-19 | Phase 0 code: workspace (`crates/core`, `crates/app`), Slint window, tiny-skia canvas, brush size, lazy-brush stabilizer + Catmull-Rom smoothing, undo/clear, light/dark. Core tests pass, clippy clean on Linux. TODO: verify on Windows with XP-Pen. |
 | 2026-12-19 | Phase 2 (partial): sidebar (Home/Write/Settings), custom accent-aware widgets, light/dark/system, accent presets + hex, text scale, high contrast, persisted settings. 9 tests pass, clippy clean. |
+| 2026-12-19 | Phase 3 (partial): kana data, SRS, progress.db, quiz sessions, Kana chart + Practice pages, bundled Rounded M+ 1c font (OFL). Tests pass, clippy clean. |

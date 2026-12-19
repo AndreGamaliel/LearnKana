@@ -2,10 +2,20 @@ slint::include_modules!();
 
 use learnkana_core::{
     canvas::Canvas,
+    kana::{self, Script},
+    progress::Progress,
+    session::Session,
     settings::{parse_hex, to_hex, Settings, ThemeMode},
 };
-use slint::{Color, ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Instant};
+use slint::{
+    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
 
 /// Fixed canvas resolution (square). The UI scales it to the available space.
 const CANVAS_SIZE: u32 = 800;
@@ -26,6 +36,74 @@ fn ink_color(style: i32) -> (u8, u8, u8) {
         (false, true) => (0, 0, 0),
         (true, true) => (255, 255, 255),
     }
+}
+
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn seed() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(1)
+}
+
+fn script_from(i: i32) -> Script {
+    if i == 1 {
+        Script::Katakana
+    } else {
+        Script::Hiragana
+    }
+}
+
+fn kana_rows(script: Script) -> ModelRc<KanaRow> {
+    let rows: Vec<KanaRow> = kana::groups()
+        .iter()
+        .map(|g| {
+            let cells: Vec<KanaCell> = g
+                .kana
+                .iter()
+                .map(|k| KanaCell { glyph: k.glyph(script).into(), romaji: k.romaji.into() })
+                .collect();
+            KanaRow { name: g.name.into(), cells: ModelRc::new(VecModel::from(cells)) }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+fn show_question(ui: &MainWindow, s: &Session) {
+    let Some(q) = s.current() else { return };
+    let options: Vec<SharedString> = q.options.iter().map(|o| o.as_str().into()).collect();
+    ui.set_quiz_progress(format!("Question {} of {}", s.position(), s.total()).into());
+    ui.set_quiz_prompt(q.prompt.as_str().into());
+    ui.set_quiz_options(ModelRc::new(VecModel::from(options)));
+    ui.set_quiz_typed(s.is_typed());
+    ui.set_quiz_answered(false);
+    ui.set_quiz_chosen(-1);
+    ui.set_quiz_correct_index(q.answer as i32);
+    ui.set_quiz_feedback("".into());
+    ui.set_quiz_last_correct(false);
+}
+
+fn show_answer(ui: &MainWindow, s: &Session, progress: &Progress, ok: bool, chosen: i32) {
+    if let Some(q) = s.current() {
+        if let Err(e) = progress.review_item(&q.item_id, ok, now_secs()) {
+            eprintln!("could not save progress: {e}");
+        }
+    }
+    ui.set_quiz_answered(true);
+    ui.set_quiz_last_correct(ok);
+    ui.set_quiz_chosen(chosen);
+    let text = if ok {
+        "Correct!".to_string()
+    } else {
+        format!("Not quite. Answer: {}", s.correct_text())
+    };
+    ui.set_quiz_feedback(text.into());
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -100,6 +178,87 @@ fn main() -> Result<(), slint::PlatformError> {
                     .set_accent_base(Color::from_rgb_u8(r, g, b));
                 save();
             }
+        });
+    }
+
+    // Kana chart
+    ui.set_kana_rows(kana_rows(Script::Hiragana));
+    {
+        let ui_w = ui.as_weak();
+        ui.on_kana_script_changed(move |i| {
+            ui_w.unwrap().set_kana_rows(kana_rows(script_from(i)));
+        });
+    }
+
+    // Practice
+    let progress = Rc::new(
+        Progress::default_path()
+            .and_then(|p| Progress::open(&p).ok())
+            .or_else(|| Progress::open_in_memory().ok())
+            .expect("could not open the progress database"),
+    );
+    let session: Rc<RefCell<Option<Session>>> = Rc::new(RefCell::new(None));
+    {
+        let (ui_w, session) = (ui.as_weak(), session.clone());
+        ui.on_quiz_start(move |script, groups, count, typed| {
+            let ui = ui_w.unwrap();
+            let s = Session::new(
+                script_from(script),
+                groups.max(1) as usize,
+                count.max(1) as usize,
+                typed,
+                seed(),
+            );
+            ui.set_quiz_typed_text("".into());
+            show_question(&ui, &s);
+            *session.borrow_mut() = Some(s);
+            ui.set_quiz_state(1);
+        });
+    }
+    {
+        let (ui_w, session, progress) = (ui.as_weak(), session.clone(), progress.clone());
+        ui.on_quiz_choose(move |i| {
+            let ui = ui_w.unwrap();
+            if let Some(s) = session.borrow_mut().as_mut() {
+                if let Some(ok) = s.submit_choice(i.max(0) as usize) {
+                    show_answer(&ui, s, &progress, ok, i);
+                }
+            }
+        });
+    }
+    {
+        let (ui_w, session, progress) = (ui.as_weak(), session.clone(), progress.clone());
+        ui.on_quiz_submit_text(move |text| {
+            let ui = ui_w.unwrap();
+            if let Some(s) = session.borrow_mut().as_mut() {
+                if text.trim().is_empty() {
+                    return;
+                }
+                if let Some(ok) = s.submit_text(&text) {
+                    show_answer(&ui, s, &progress, ok, -1);
+                }
+            }
+        });
+    }
+    {
+        let (ui_w, session) = (ui.as_weak(), session.clone());
+        ui.on_quiz_next(move || {
+            let ui = ui_w.unwrap();
+            if let Some(s) = session.borrow_mut().as_mut() {
+                if s.advance() {
+                    show_question(&ui, s);
+                } else {
+                    ui.set_quiz_result(format!("{} / {}", s.score(), s.total()).into());
+                    ui.set_quiz_state(2);
+                }
+            }
+        });
+    }
+    {
+        let (ui_w, session) = (ui.as_weak(), session.clone());
+        ui.on_quiz_quit(move || {
+            *session.borrow_mut() = None;
+            ui_w.unwrap().set_quiz_state(0);
         });
     }
 

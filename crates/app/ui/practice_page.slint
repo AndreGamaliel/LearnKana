@@ -1,0 +1,316 @@
+import { LineEdit } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PillButton, Card, AccentSlider } from "widgets.slint";
+
+component OptionButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> answered;
+    in property <bool> is-correct;
+    in property <bool> is-chosen;
+    callback clicked();
+
+    height: 64px;
+    border-radius: 14px;
+    background: root.answered && root.is-correct ? #4caf8a40 : (root.answered && root.is-chosen ? #d9a44140 : (ta.has-hover && !root.answered ? Theme.hover : Theme.card));
+    border-width: 1px;
+    border-color: root.answered && root.is-correct ? #4caf8a : (root.answered && root.is-chosen ? #d9a441 : Theme.border);
+
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.fs(26px);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        enabled: !root.answered;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component PracticePage inherits Rectangle {
+    // 0 = setup, 1 = question, 2 = result
+    in-out property <int> state: 0;
+    in property <string> progress-text;
+    in property <string> prompt;
+    in property <[string]> options;
+    in property <bool> typed;
+    in property <bool> answered;
+    in property <bool> last-correct;
+    in property <int> chosen: -1;
+    in property <int> correct-index: -1;
+    in property <string> feedback;
+    in property <string> result-text;
+    in-out property <string> typed-text;
+
+    // Setup choices
+    in-out property <int> script-sel: 0;
+    in-out property <float> groups-sel: 5;
+    in-out property <float> count-sel: 10;
+    in-out property <bool> typed-sel: false;
+
+    callback begin(int, int, int, bool);
+    callback choose(int);
+    callback submit-text(string);
+    callback next();
+    callback quit();
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 16px;
+        alignment: start;
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "Practice";
+                color: Theme.text;
+                font-size: Theme.fs(24px);
+                font-weight: 600;
+            }
+            Text {
+                text: "Quick kana quizzes. Answers feed your spaced-repetition schedule.";
+                color: Theme.muted;
+                font-size: Theme.fs(13px);
+            }
+        }
+
+        // ---- Setup ----
+        if root.state == 0: Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 16px;
+
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Alphabet";
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton {
+                            text: "Hiragana";
+                            primary: root.script-sel == 0;
+                            clicked => {
+                                root.script-sel = 0;
+                            }
+                        }
+                        PillButton {
+                            text: "Katakana";
+                            primary: root.script-sel == 1;
+                            clicked => {
+                                root.script-sel = 1;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Rows included: first " + Math.round(root.groups-sel);
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                    }
+                    AccentSlider {
+                        minimum: 1;
+                        maximum: 20;
+                        step: 1;
+                        max-width: 320px;
+                        value <=> root.groups-sel;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Questions: " + Math.round(root.count-sel);
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                    }
+                    AccentSlider {
+                        minimum: 5;
+                        maximum: 30;
+                        step: 1;
+                        max-width: 320px;
+                        value <=> root.count-sel;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "Answer style";
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        PillButton {
+                            text: "Multiple choice";
+                            primary: !root.typed-sel;
+                            clicked => {
+                                root.typed-sel = false;
+                            }
+                        }
+                        PillButton {
+                            text: "Type the romaji";
+                            primary: root.typed-sel;
+                            clicked => {
+                                root.typed-sel = true;
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: start;
+                    PillButton {
+                        text: "Start";
+                        primary: true;
+                        clicked => {
+                            root.begin(root.script-sel, Math.round(root.groups-sel), Math.round(root.count-sel), root.typed-sel);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- Question ----
+        if root.state == 1: VerticalLayout {
+            spacing: 16px;
+
+            HorizontalLayout {
+                Text {
+                    text: root.progress-text;
+                    color: Theme.muted;
+                    font-size: Theme.fs(13px);
+                    vertical-alignment: center;
+                }
+                Rectangle { }
+                PillButton {
+                    text: "Quit";
+                    clicked => {
+                        root.quit();
+                    }
+                }
+            }
+
+            Card {
+                height: 190px;
+                Text {
+                    text: root.prompt;
+                    color: Theme.text;
+                    font-size: Theme.fs(88px);
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            if !root.typed: VerticalLayout {
+                spacing: 10px;
+                for opt[i] in root.options: OptionButton {
+                    text: opt;
+                    answered: root.answered;
+                    is-correct: i == root.correct-index;
+                    is-chosen: i == root.chosen;
+                    clicked => {
+                        root.choose(i);
+                    }
+                }
+            }
+
+            if root.typed: HorizontalLayout {
+                spacing: 12px;
+                input := LineEdit {
+                    text <=> root.typed-text;
+                    placeholder-text: "Type the romaji, then press Enter";
+                    font-size: Theme.fs(18px);
+                    init => {
+                        self.focus();
+                    }
+                    accepted(t) => {
+                        if (!root.answered) {
+                            root.submit-text(t);
+                        } else {
+                            root.typed-text = "";
+                            root.next();
+                        }
+                    }
+                }
+                PillButton {
+                    text: "Check";
+                    primary: true;
+                    clicked => {
+                        if (!root.answered) {
+                            root.submit-text(root.typed-text);
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                Text {
+                    text: root.feedback;
+                    color: root.last-correct ? #4caf8a : #d9a441;
+                    font-size: Theme.fs(18px);
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Rectangle { }
+                if root.answered: PillButton {
+                    text: "Next";
+                    primary: true;
+                    clicked => {
+                        root.typed-text = "";
+                        root.next();
+                    }
+                }
+            }
+        }
+
+        // ---- Result ----
+        if root.state == 2: Card {
+            VerticalLayout {
+                padding: 28px;
+                spacing: 14px;
+                alignment: center;
+                Text {
+                    text: "Session complete";
+                    color: Theme.muted;
+                    font-size: Theme.fs(15px);
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.result-text;
+                    color: Theme.accent;
+                    font-size: Theme.fs(56px);
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    PillButton {
+                        text: "Practice again";
+                        primary: true;
+                        clicked => {
+                            root.quit();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
