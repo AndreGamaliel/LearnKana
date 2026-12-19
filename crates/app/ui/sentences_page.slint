@@ -1,0 +1,131 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PillButton, Toggle, Card } from "widgets.slint";
+
+export struct SentenceItem {
+    japanese: string,
+    reading: string,
+    romaji: string,
+    english: string,
+    meta: string,
+}
+
+export component SentencesPage inherits Rectangle {
+    in property <[string]> topics;
+    in-out property <string> selected-topic: "All";
+    in property <[SentenceItem]> sentences;
+    in property <string> source-note;
+    in-out property <bool> show-reading: true;
+    in-out property <bool> show-romaji: true;
+
+    callback topic-selected(string);
+    callback settings-changed();
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Everyday sentences";
+                    color: Theme.text;
+                    font-size: Theme.fs(24px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.source-note;
+                    color: Theme.muted;
+                    font-size: Theme.fs(13px);
+                }
+            }
+            Rectangle { }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        text: "Reading";
+                        checked <=> root.show-reading;
+                        toggled => {
+                            root.settings-changed();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        text: "Romaji";
+                        checked <=> root.show-romaji;
+                        toggled => {
+                            root.settings-changed();
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for t in root.topics: PillButton {
+                text: t;
+                primary: root.selected-topic == t;
+                clicked => {
+                    root.selected-topic = t;
+                    root.topic-selected(t);
+                }
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                for s in root.sentences: Card {
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 6px;
+                        Text {
+                            text: s.japanese;
+                            color: Theme.text;
+                            font-size: Theme.fs(20px);
+                            font-weight: 600;
+                            wrap: word-wrap;
+                        }
+                        if root.show-reading && s.reading != s.japanese: Text {
+                            text: s.reading;
+                            color: Theme.accent;
+                            font-size: Theme.fs(13px);
+                            wrap: word-wrap;
+                        }
+                        if root.show-romaji: Text {
+                            text: s.romaji;
+                            color: Theme.muted;
+                            font-size: Theme.fs(13px);
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: s.english;
+                            color: Theme.text;
+                            font-size: Theme.fs(15px);
+                            wrap: word-wrap;
+                        }
+                        Text {
+                            text: s.meta;
+                            color: Theme.muted;
+                            font-size: Theme.fs(11px);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -21,6 +21,8 @@ export component SettingsPage inherits Rectangle {
     in-out property <float> brush-size: 14;
     in-out property <float> stabilizer: 0.4;
     in-out property <bool> show-guide: true;
+    in-out property <bool> show-reading: true;
+    in-out property <bool> show-romaji: true;
 
     // Fired whenever a setting changes and should be saved.
     callback save-settings();
@@ -147,6 +149,22 @@ export component SettingsPage inherits Rectangle {
                     Toggle {
                         text: "High contrast";
                         checked <=> Theme.high-contrast;
+                        toggled => {
+                            root.save-settings();
+                        }
+                    }
+
+                    Toggle {
+                        text: "Show kana readings (furigana)";
+                        checked <=> root.show-reading;
+                        toggled => {
+                            root.save-settings();
+                        }
+                    }
+
+                    Toggle {
+                        text: "Show romaji";
+                        checked <=> root.show-romaji;
                         toggled => {
                             root.save-settings();
                         }

@@ -4,24 +4,30 @@ Project: **LearnKana**, an offline native Japanese learning app (Rust + Slint). 
 dev laptop is Arch Linux. Full detail is in `PLAN.md`, so open it only for the section you need.
 
 ## State (what exists)
-- `crates/core` (34 tests, UI independent): `kana` (all 104 kana, grouped, `from_id`, typed-answer aliases),
+- `crates/core` (39 tests, UI independent): `kana` (all 104 kana, grouped, `from_id`, typed-answer aliases),
   `srs` (own SM-2 style scheduler), `progress` (SQLite `progress.db`, summary stats, row-unlock gating,
   JSON file export/import), `quiz` + `session` (Practice + Review-due sessions, choice/typed),
   `checker` (lenient readability checker via `fontdue` + normalized Chamfer distance, ignores stroke order),
-  `settings`, `canvas`, `stroke`.
+  `dictionary` (shared SQLite + FTS5 schema for `dictionary.db`, auto-falls back to `content/starter_*.toml`,
+  romaji/kana/kanji/English search via `wana_kana`), `settings` (incl. `show_reading`, `show_romaji`),
+  `canvas`, `stroke`.
+- `content/`: `starter_words.toml` (45 N5/work words) and `starter_sentences.toml` (21 polite sentences).
 - `crates/app/ui`: sidebar app with **Home** (daily summary + quick actions), **Kana** (chart),
-  **Practice** (SRS Review due + Kana quiz with row unlock), **Write** (pen canvas, target kana selector,
-  ghost trace guide, lenient Check feedback), **Settings** (theme, accent, text size, high contrast,
-  progress JSON backup export/import). Bundled font: Rounded M+ 1c (OFL).
+  **Words** (topic filter + reading/romaji toggles), **Sentences** (topic filter + reading/romaji toggles),
+  **Dictionary** (live FTS5 search), **Practice** (SRS Review due + Kana quiz with row unlock),
+  **Write** (pen canvas, target kana selector, ghost trace guide, lenient Check feedback),
+  **Settings** (theme, accent, text size, high contrast, reading/romaji, progress JSON backup).
+  Bundled font: Rounded M+ 1c (OFL).
 - Verified on Linux only. **Never tested on Windows / with the XP-Pen yet.**
 
 ## Do next (in order)
-1. Phase 1: `tools/data-builder` for JMdict, KANJIDIC2, KanjiVG, Tatoeba -> `dictionary.db` (check licenses,
-   never commit raw data).
-2. Phase 5: Dictionary lookup, Common Words, and Everyday Sentences screens backed by `dictionary.db`.
+1. Phase 6: Grammar rules (`crates/core/src/grammar.rs` — tokenizer + beginner rules for particles,
+   conjugation, です/ます consistency) + Grammar page + Local AI GGUF import menu (file path / model config
+   + prompt runner hook; actual `llama.cpp` Vulkan build can be feature-gated or tested on Windows PC).
+2. Phase 1: `tools/data-builder` to download and populate full `dictionary.db` (JMdict, KANJIDIC2, KanjiVG,
+   Tatoeba) using `Dictionary::create_schema` (check licenses, never commit raw data).
 3. Phase 3 remaining: editable `content/*.toml` kana/survival lessons + audio (Kokoro or similar, female voice).
-4. Phase 6: Grammar rules (`lindera`) + local AI GGUF import menu (`llama.cpp` Vulkan).
-5. Later: Phase 7 Kanji (stroke animations via KanjiVG), Phase 8 work/study scenarios, Windows CI + installer,
+4. Later: Phase 7 Kanji (stroke animations via KanjiVG), Phase 8 work/study scenarios, Windows CI + installer,
    `THIRD_PARTY_LICENSES.md` and in-app Credits page (font license is in `crates/app/ui/fonts/OFL.txt`).
 - Also pending whenever owner tests on Windows: verify XP-Pen drawing feel and canvas performance.
 

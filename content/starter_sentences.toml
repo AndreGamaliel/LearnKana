@@ -1,0 +1,170 @@
+# Starter polite everyday & work/study sentences.
+# Editable without changing UI code.
+
+[[sentences]]
+japanese = "おはようございます。"
+reading = "おはようございます。"
+romaji = "ohayou gozaimasu."
+english = "Good morning. (polite)"
+topic = "Greetings"
+jlpt = 5
+
+[[sentences]]
+japanese = "はじめまして。よろしくお願いします。"
+reading = "はじめまして。よろしくおねがいします。"
+romaji = "hajimemashite. yoroshiku onegaishimasu."
+english = "Nice to meet you. Please treat me well."
+topic = "Greetings"
+jlpt = 5
+
+[[sentences]]
+japanese = "ありがとうございます。"
+reading = "ありがとうございます。"
+romaji = "arigatou gozaimasu."
+english = "Thank you very much."
+topic = "Greetings"
+jlpt = 5
+
+[[sentences]]
+japanese = "すみません、もう一度お願いします。"
+reading = "すみません、もういちどおねがいします。"
+romaji = "sumimasen, mou ichido onegaishimasu."
+english = "Excuse me, could you say that one more time please?"
+topic = "Greetings"
+jlpt = 5
+
+[[sentences]]
+japanese = "お疲れ様でした。"
+reading = "おつかれさまでした。"
+romaji = "otsukaresama deshita."
+english = "Thank you for your hard work today."
+topic = "Work & Study"
+jlpt = 5
+
+[[sentences]]
+japanese = "質問があります。"
+reading = "しつもんがあります。"
+romaji = "shitsumon ga arimasu."
+english = "I have a question."
+topic = "Work & Study"
+jlpt = 5
+
+[[sentences]]
+japanese = "確認していただけますか。"
+reading = "かくにんしていただけますか。"
+romaji = "kakunin shite itadakemasu ka."
+english = "Could you please check this?"
+topic = "Work & Study"
+jlpt = 4
+
+[[sentences]]
+japanese = "分かりました。すぐやります。"
+reading = "わかりました。すぐやります。"
+romaji = "wakarimashita. sugu yarimasu."
+english = "Understood. I will do it right away."
+topic = "Work & Study"
+jlpt = 5
+
+[[sentences]]
+japanese = "少し待ってください。"
+reading = "すこしまってください。"
+romaji = "sukoshi matte kudasai."
+english = "Please wait a moment."
+topic = "Work & Study"
+jlpt = 5
+
+[[sentences]]
+japanese = "日本語を勉強しています。"
+reading = "にほんごをべんきょうしています。"
+romaji = "nihongo wo benkyou shite imasu."
+english = "I am studying Japanese."
+topic = "Work & Study"
+jlpt = 5
+
+[[sentences]]
+japanese = "もう少しゆっくり話してください。"
+reading = "もうすこしゆっくりはなしてください。"
+romaji = "mou sukoshi yukkuri hanashite kudasai."
+english = "Please speak a little more slowly."
+topic = "Daily"
+jlpt = 5
+
+[[sentences]]
+japanese = "これは何ですか。"
+reading = "これはなんですか。"
+romaji = "kore wa nan desu ka."
+english = "What is this?"
+topic = "Daily"
+jlpt = 5
+
+[[sentences]]
+japanese = "今、何時ですか。"
+reading = "いま、なんじですか。"
+romaji = "ima, nanji desu ka."
+english = "What time is it now?"
+topic = "Daily"
+jlpt = 5
+
+[[sentences]]
+japanese = "大丈夫です。"
+reading = "だいじょうぶです。"
+romaji = "daijoubu desu."
+english = "It's okay. / I'm fine."
+topic = "Daily"
+jlpt = 5
+
+[[sentences]]
+japanese = "お水をください。"
+reading = "おみずをください。"
+romaji = "omizu wo kudasai."
+english = "Water, please."
+topic = "Food & Shopping"
+jlpt = 5
+
+[[sentences]]
+japanese = "これはいくらですか。"
+reading = "これはいくらですか。"
+romaji = "kore wa ikura desu ka."
+english = "How much is this?"
+topic = "Food & Shopping"
+jlpt = 5
+
+[[sentences]]
+japanese = "お会計をお願いします。"
+reading = "おかいけいをおねがいします。"
+romaji = "okaikei wo onegaishimasu."
+english = "Check / bill, please."
+topic = "Food & Shopping"
+jlpt = 5
+
+[[sentences]]
+japanese = "カードで払えますか。"
+reading = "かーどではらえますか。"
+romaji = "kaado de haraemasu ka."
+english = "Can I pay by card?"
+topic = "Food & Shopping"
+jlpt = 4
+
+[[sentences]]
+japanese = "駅はどこですか。"
+reading = "えきはどこですか。"
+romaji = "eki wa doko desu ka."
+english = "Where is the train station?"
+topic = "Transport"
+jlpt = 5
+
+[[sentences]]
+japanese = "この電車は東京に行きますか。"
+reading = "このでんしゃはとうきょうにいきますか。"
+romaji = "kono densha wa toukyou ni ikimasu ka."
+english = "Does this train go to Tokyo?"
+topic = "Transport"
+jlpt = 5
+
+[[sentences]]
+japanese = "切符を一枚ください。"
+reading = "きっぷをいちまいください。"
+romaji = "kippu wo ichimai kudasai."
+english = "One ticket, please."
+topic = "Transport"
+jlpt = 5

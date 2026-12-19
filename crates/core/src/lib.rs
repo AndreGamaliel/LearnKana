@@ -2,6 +2,7 @@
 
 pub mod canvas;
 pub mod checker;
+pub mod dictionary;
 pub mod kana;
 pub mod progress;
 pub mod quiz;

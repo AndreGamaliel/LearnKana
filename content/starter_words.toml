@@ -1,0 +1,453 @@
+# Starter common Japanese words (JLPT N5 + everyday work/study life).
+# Editable without changing UI code. When a full `dictionary.db` (built from JMdict)
+# is present in the app data directory, LearnKana uses that automatically.
+
+[[words]]
+kanji = ""
+reading = "ありがとう"
+romaji = "arigatou"
+meaning = "thank you"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 1
+
+[[words]]
+kanji = ""
+reading = "すみません"
+romaji = "sumimasen"
+meaning = "excuse me; I'm sorry"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 2
+
+[[words]]
+kanji = ""
+reading = "おはよう"
+romaji = "ohayou"
+meaning = "good morning"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 3
+
+[[words]]
+kanji = ""
+reading = "こんにちは"
+romaji = "konnichiha"
+meaning = "hello; good afternoon"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 4
+
+[[words]]
+kanji = ""
+reading = "はい"
+romaji = "hai"
+meaning = "yes; understood"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 5
+
+[[words]]
+kanji = ""
+reading = "いいえ"
+romaji = "iie"
+meaning = "no"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 6
+
+[[words]]
+kanji = "お願いします"
+reading = "おねがいします"
+romaji = "onegaishimasu"
+meaning = "please (polite request)"
+pos = "expression"
+jlpt = 5
+topic = "Greetings"
+freq_rank = 7
+
+[[words]]
+kanji = "私"
+reading = "わたし"
+romaji = "watashi"
+meaning = "I; me"
+pos = "pronoun"
+jlpt = 5
+topic = "Daily"
+freq_rank = 8
+
+[[words]]
+kanji = "人"
+reading = "ひと"
+romaji = "hito"
+meaning = "person; people"
+pos = "noun"
+jlpt = 5
+topic = "Daily"
+freq_rank = 9
+
+[[words]]
+kanji = "日本語"
+reading = "にほんご"
+romaji = "nihongo"
+meaning = "Japanese language"
+pos = "noun"
+jlpt = 5
+topic = "Daily"
+freq_rank = 10
+
+[[words]]
+kanji = "分かる"
+reading = "わかる"
+romaji = "wakaru"
+meaning = "to understand"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 11
+
+[[words]]
+kanji = "行く"
+reading = "いく"
+romaji = "iku"
+meaning = "to go"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 12
+
+[[words]]
+kanji = "来る"
+reading = "くる"
+romaji = "kuru"
+meaning = "to come"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 13
+
+[[words]]
+kanji = "見る"
+reading = "みる"
+romaji = "miru"
+meaning = "to see; to look; to watch"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 14
+
+[[words]]
+kanji = "聞く"
+reading = "きく"
+romaji = "kiku"
+meaning = "to listen; to ask"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 15
+
+[[words]]
+kanji = "書く"
+reading = "かく"
+romaji = "kaku"
+meaning = "to write"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 16
+
+[[words]]
+kanji = "読む"
+reading = "よむ"
+romaji = "yomu"
+meaning = "to read"
+pos = "verb"
+jlpt = 5
+topic = "Daily"
+freq_rank = 17
+
+[[words]]
+kanji = "仕事"
+reading = "しごと"
+romaji = "shigoto"
+meaning = "work; job"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 18
+
+[[words]]
+kanji = "会社"
+reading = "かいしゃ"
+romaji = "kaisha"
+meaning = "company; workplace"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 19
+
+[[words]]
+kanji = "学校"
+reading = "がっこう"
+romaji = "gakkou"
+meaning = "school"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 20
+
+[[words]]
+kanji = "先生"
+reading = "せんせい"
+romaji = "sensei"
+meaning = "teacher; instructor"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 21
+
+[[words]]
+kanji = "勉強"
+reading = "べんきょう"
+romaji = "benkyou"
+meaning = "study"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 22
+
+[[words]]
+kanji = "名前"
+reading = "なまえ"
+romaji = "namae"
+meaning = "name"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 23
+
+[[words]]
+kanji = "質問"
+reading = "しつもん"
+romaji = "shitsumon"
+meaning = "question"
+pos = "noun"
+jlpt = 5
+topic = "Work & Study"
+freq_rank = 24
+
+[[words]]
+kanji = "会議"
+reading = "かいぎ"
+romaji = "kaigi"
+meaning = "meeting; conference"
+pos = "noun"
+jlpt = 4
+topic = "Work & Study"
+freq_rank = 25
+
+[[words]]
+kanji = "確認"
+reading = "かくにん"
+romaji = "kakunin"
+meaning = "confirmation; checking"
+pos = "noun"
+jlpt = 4
+topic = "Work & Study"
+freq_rank = 26
+
+[[words]]
+kanji = "水"
+reading = "みず"
+romaji = "mizu"
+meaning = "water"
+pos = "noun"
+jlpt = 5
+topic = "Food"
+freq_rank = 27
+
+[[words]]
+kanji = "食べる"
+reading = "たべる"
+romaji = "taberu"
+meaning = "to eat"
+pos = "verb"
+jlpt = 5
+topic = "Food"
+freq_rank = 28
+
+[[words]]
+kanji = "飲む"
+reading = "のむ"
+romaji = "nomu"
+meaning = "to drink"
+pos = "verb"
+jlpt = 5
+topic = "Food"
+freq_rank = 29
+
+[[words]]
+kanji = "美味しい"
+reading = "おいしい"
+romaji = "oishii"
+meaning = "delicious; tasty"
+pos = "adjective"
+jlpt = 5
+topic = "Food"
+freq_rank = 30
+
+[[words]]
+kanji = "駅"
+reading = "えき"
+romaji = "eki"
+meaning = "train station"
+pos = "noun"
+jlpt = 5
+topic = "Transport"
+freq_rank = 31
+
+[[words]]
+kanji = "電車"
+reading = "でんしゃ"
+romaji = "densha"
+meaning = "train"
+pos = "noun"
+jlpt = 5
+topic = "Transport"
+freq_rank = 32
+
+[[words]]
+kanji = "切符"
+reading = "きっぷ"
+romaji = "kippu"
+meaning = "ticket"
+pos = "noun"
+jlpt = 5
+topic = "Transport"
+freq_rank = 33
+
+[[words]]
+kanji = "出口"
+reading = "でぐち"
+romaji = "deguchi"
+meaning = "exit"
+pos = "noun"
+jlpt = 5
+topic = "Transport"
+freq_rank = 34
+
+[[words]]
+kanji = "今日"
+reading = "きょう"
+romaji = "kyou"
+meaning = "today"
+pos = "noun"
+jlpt = 5
+topic = "Time"
+freq_rank = 35
+
+[[words]]
+kanji = "明日"
+reading = "あした"
+romaji = "ashita"
+meaning = "tomorrow"
+pos = "noun"
+jlpt = 5
+topic = "Time"
+freq_rank = 36
+
+[[words]]
+kanji = "今"
+reading = "いま"
+romaji = "ima"
+meaning = "now"
+pos = "noun"
+jlpt = 5
+topic = "Time"
+freq_rank = 37
+
+[[words]]
+kanji = "時間"
+reading = "じかん"
+romaji = "jikan"
+meaning = "time; hour"
+pos = "noun"
+jlpt = 5
+topic = "Time"
+freq_rank = 38
+
+[[words]]
+kanji = "一"
+reading = "いち"
+romaji = "ichi"
+meaning = "one"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 39
+
+[[words]]
+kanji = "二"
+reading = "に"
+romaji = "ni"
+meaning = "two"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 40
+
+[[words]]
+kanji = "三"
+reading = "さん"
+romaji = "san"
+meaning = "three"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 41
+
+[[words]]
+kanji = "四"
+reading = "よん"
+romaji = "yon"
+meaning = "four"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 42
+
+[[words]]
+kanji = "五"
+reading = "ご"
+romaji = "go"
+meaning = "five"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 43
+
+[[words]]
+kanji = "十"
+reading = "じゅう"
+romaji = "juu"
+meaning = "ten"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 44
+
+[[words]]
+kanji = "百"
+reading = "ひゃく"
+romaji = "hyaku"
+meaning = "hundred"
+pos = "number"
+jlpt = 5
+topic = "Numbers"
+freq_rank = 45

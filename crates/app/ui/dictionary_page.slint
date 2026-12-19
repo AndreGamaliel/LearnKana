@@ -1,0 +1,73 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card } from "widgets.slint";
+import { WordItem, WordCard } from "words_page.slint";
+
+export component DictionaryPage inherits Rectangle {
+    in-out property <string> query;
+    in property <[WordItem]> results;
+    in property <string> source-note;
+    in property <bool> show-reading: true;
+    in property <bool> show-romaji: true;
+
+    callback search(string);
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 14px;
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: "Dictionary";
+                color: Theme.text;
+                font-size: Theme.fs(24px);
+                font-weight: 600;
+            }
+            Text {
+                text: root.source-note;
+                color: Theme.muted;
+                font-size: Theme.fs(13px);
+            }
+        }
+
+        LineEdit {
+            text <=> root.query;
+            placeholder-text: "Search in English, romaji (e.g. taberu), kana, or kanji...";
+            font-size: Theme.fs(16px);
+            edited(t) => {
+                root.search(t);
+            }
+            accepted(t) => {
+                root.search(t);
+            }
+        }
+
+        if root.results.length == 0: Card {
+            VerticalLayout {
+                padding: 20px;
+                Text {
+                    text: "No matching entries found.";
+                    color: Theme.muted;
+                    font-size: Theme.fs(14px);
+                }
+            }
+        }
+
+        if root.results.length > 0: ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                for w in root.results: WordCard {
+                    item: w;
+                    show-reading: root.show-reading;
+                    show-romaji: root.show-romaji;
+                }
+            }
+        }
+    }
+}

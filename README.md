@@ -32,10 +32,11 @@ keeps the focus on learning.
 
 ## Current state
 
-- Sidebar app shell (Home, Kana, Practice, Write, Settings)
+- Sidebar app shell (Home, Kana, Words, Sentences, Dictionary, Practice, Write, Settings)
 - Home daily summary (due cards, studied count, accuracy, unlocked rows)
 - Kana charts (hiragana and katakana), quizzes (multiple choice or typed romaji), SRS review-due mode, and row-by-row unlock progression
-- Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast, and JSON progress backup export/import
+- Offline **Common words**, **Everyday sentences**, and **Dictionary** (SQLite + FTS5 search by English, romaji, kana, or kanji), seeded with editable starter packs in `content/` and ready for a full `dictionary.db`
+- Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast, reading/romaji toggles, and JSON progress backup export/import
 - Keyboard navigation (Tab, Space/Enter, arrow keys on sliders)
 - Writing canvas with adjustable **brush size**, **stabilizer**, optional **ghost trace guide**, target kana selector, and a **lenient readability checker** (ignores stroke order)
 
@@ -85,7 +86,8 @@ Raw datasets, audio and AI models are not stored in this repository.
 | [fontdue](https://github.com/mooman219/fontdue) | Font glyph rasterizer for the handwriting checker | MIT or Apache-2.0 |
 | [Rounded M+ 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c) by the M+ FONTS Project | UI and kana font (bundled) | SIL Open Font License 1.1 |
 | [rusqlite](https://github.com/rusqlite/rusqlite) / SQLite | Local progress database | MIT / public domain |
-| [serde](https://serde.rs), serde_json, [dirs](https://github.com/soc/dirs-rs) | Settings and backups | MIT or Apache-2.0 |
+| [serde](https://serde.rs), serde_json, [toml](https://github.com/toml-rs/toml), [dirs](https://github.com/soc/dirs-rs) | Settings, starter content, and backups | MIT or Apache-2.0 |
+| [wana_kana](https://crates.io/crates/wana_kana) | Romaji-to-kana search conversion | MIT |
 
 The crates these depend on are credited by their respective authors. Run `cargo tree` or see each
 crate's metadata for the full list.
@@ -101,7 +103,6 @@ as each feature lands. Please check each project for its exact current terms.
 | [KanjiVG](https://kanjivg.tagaini.net/) by Ulrich Apel and contributors | Character shapes and stroke animations | CC BY-SA 3.0 |
 | [Tatoeba](https://tatoeba.org) | Example sentences and translations | Mostly CC BY 2.0 FR (some CC0) |
 | [Lindera](https://github.com/lindera/lindera) and IPADIC | Japanese tokenization | MIT, IPADIC license |
-| [wana_kana](https://crates.io/crates/wana_kana) | Romaji to kana conversion | MIT |
 | [fsrs-rs](https://github.com/open-spaced-repetition/fsrs-rs) | Spaced repetition scheduling | BSD-3-Clause |
 | [rodio](https://github.com/RustAudio/rodio) | Audio playback | MIT or Apache-2.0 |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | Candidate for generating female Japanese voice clips (a final choice is still pending a listening test and license review) | Apache-2.0 |

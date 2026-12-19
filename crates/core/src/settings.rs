@@ -41,6 +41,8 @@ pub struct Settings {
     pub font_scale: f32,
     pub high_contrast: bool,
     pub show_guide: bool,
+    pub show_romaji: bool,
+    pub show_reading: bool,
     pub brush_size: f32,
     pub stabilizer: f32,
 }
@@ -53,6 +55,8 @@ impl Default for Settings {
             font_scale: 1.0,
             high_contrast: false,
             show_guide: true,
+            show_romaji: true,
+            show_reading: true,
             brush_size: 14.0,
             stabilizer: 0.4,
         }

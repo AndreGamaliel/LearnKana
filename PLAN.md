@@ -182,7 +182,7 @@ Work in small phases. Each phase should end in a working build and a short note 
 - [~] **Phase 3, Kana stage (done: kana tables, chart page, Practice quiz with choice/typed answers, SRS review-due mode, Home daily summary, row unlock gating; TODO: audio, content/*.toml lessons):** charts, audio, lessons from `content/`, SRS, quizzes with gates,
       romaji-to-kana typing.
 - [x] **Phase 4, Writing check:** lenient readability checker (`checker.rs` using `fontdue` + normalized Chamfer distance, ignores stroke order/count) + target kana selector, optional ghost guide, and friendly feedback UI + sample-stroke tests.
-- [ ] **Phase 5, Words, sentences, dictionary.**
+- [~] **Phase 5, Words, sentences, dictionary (done: SQLite + FTS5 schema & query logic, starter TOML packs, Words/Sentences/Dictionary UI, romaji/reading toggles; TODO: full JMdict/Tatoeba import via Phase 1 data-builder & word breakdown via lindera).**
 - [ ] **Phase 6, Grammar rules + local AI import menu.**
 - [ ] **Phase 7, Kanji** with stroke animations and tracing.
 - [ ] **Phase 8, Work/study scenario lessons, stats, Windows installer (MSI/NSIS), GitHub Actions CI.**
@@ -217,3 +217,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | 2026-12-19 | Phase 3 (partial): kana data, SRS, progress.db, quiz sessions, Kana chart + Practice pages, bundled Rounded M+ 1c font (OFL). Tests pass, clippy clean. |
 | 2026-12-19 | Phase 2 done + Phase 3 SRS loop: Review-due mode, Home daily summary, 80% row-unlock gating per script, Settings JSON backup export/import buttons. 28 tests pass, clippy clean. |
 | 2026-12-19 | Phase 4 done: lenient handwriting readability checker (`fontdue` + normalized Chamfer distance), Write page target selector + ghost trace guide + feedback panel. 34 tests pass, clippy clean. |
+| 2026-12-19 | Phase 5 (logic + UI + starter data): SQLite FTS5 `dictionary.rs` (auto-reads `dictionary.db` or falls back to `content/starter_*.toml`), Words/Sentences/Dictionary pages, romaji/reading toggles, `wana_kana` search. 39 tests pass, clippy clean. |

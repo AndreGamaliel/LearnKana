@@ -3,6 +3,7 @@ slint::include_modules!();
 use learnkana_core::{
     canvas::Canvas,
     checker::{HandwritingChecker, Verdict},
+    dictionary::{Dictionary, SentenceEntry, WordEntry},
     kana::{self, Kana, Script},
     progress::Progress,
     session::{Session, SessionKind},
@@ -154,6 +155,65 @@ fn show_write_target(ui: &MainWindow, list: &[(&str, Kana)], idx: usize, script:
     clear_check_feedback(ui);
 }
 
+fn words_model(entries: Vec<WordEntry>) -> ModelRc<WordItem> {
+    let items: Vec<WordItem> = entries
+        .into_iter()
+        .map(|w| {
+            let mut parts = Vec::new();
+            if w.jlpt > 0 {
+                parts.push(format!("N{}", w.jlpt));
+            }
+            if !w.pos.is_empty() {
+                parts.push(w.pos.clone());
+            }
+            if !w.topic.is_empty() {
+                parts.push(w.topic.clone());
+            }
+            WordItem {
+                jp: w.display_jp().into(),
+                reading: w.reading.clone().into(),
+                has_reading: w.has_distinct_reading(),
+                romaji: w.romaji.into(),
+                meaning: w.meaning.into(),
+                meta: parts.join(" · ").into(),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+fn sentences_model(entries: Vec<SentenceEntry>) -> ModelRc<SentenceItem> {
+    let items: Vec<SentenceItem> = entries
+        .into_iter()
+        .map(|s| {
+            let mut parts = Vec::new();
+            if s.jlpt > 0 {
+                parts.push(format!("N{}", s.jlpt));
+            }
+            if !s.topic.is_empty() {
+                parts.push(s.topic);
+            }
+            if !s.attribution.is_empty() {
+                parts.push(s.attribution);
+            }
+            SentenceItem {
+                japanese: s.japanese.into(),
+                reading: s.reading.into(),
+                romaji: s.romaji.into(),
+                english: s.english.into(),
+                meta: parts.join(" · ").into(),
+            }
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+fn topics_model(mut list: Vec<String>) -> ModelRc<SharedString> {
+    list.insert(0, "All".to_string());
+    let items: Vec<SharedString> = list.into_iter().map(Into::into).collect();
+    ModelRc::new(VecModel::from(items))
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     let canvas = Rc::new(RefCell::new(Canvas::new(CANVAS_SIZE)));
@@ -178,6 +238,8 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_brush_size(settings.brush_size);
     ui.set_stabilizer(settings.stabilizer);
     ui.set_show_guide(settings.show_guide);
+    ui.set_show_reading(settings.show_reading);
+    ui.set_show_romaji(settings.show_romaji);
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
     {
@@ -202,6 +264,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 font_scale: theme.get_font_scale(),
                 high_contrast: theme.get_high_contrast(),
                 show_guide: ui.get_show_guide(),
+                show_reading: ui.get_show_reading(),
+                show_romaji: ui.get_show_romaji(),
                 brush_size: ui.get_brush_size(),
                 stabilizer: ui.get_stabilizer(),
             }
@@ -235,6 +299,55 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_w = ui.as_weak();
         ui.on_kana_script_changed(move |i| {
             ui_w.unwrap().set_kana_rows(kana_rows(script_from(i)));
+        });
+    }
+
+    // Dictionary, Common words & Everyday sentences
+    let dictionary = Rc::new(
+        Dictionary::open_or_starter(Dictionary::default_path().as_deref())
+            .expect("could not open dictionary"),
+    );
+    let source_note = if dictionary.is_starter() {
+        format!(
+            "Built-in starter pack ({} words, {} sentences). Drop a full dictionary.db in the data folder later.",
+            dictionary.word_count().unwrap_or(0),
+            dictionary.sentence_count().unwrap_or(0)
+        )
+    } else {
+        format!(
+            "Offline database ({} words, {} sentences).",
+            dictionary.word_count().unwrap_or(0),
+            dictionary.sentence_count().unwrap_or(0)
+        )
+    };
+    ui.set_dict_source_note(source_note.into());
+    ui.set_word_topics(topics_model(dictionary.word_topics().unwrap_or_default()));
+    ui.set_word_items(words_model(dictionary.common_words(None, 200).unwrap_or_default()));
+    ui.set_sentence_topics(topics_model(dictionary.sentence_topics().unwrap_or_default()));
+    ui.set_sentence_items(sentences_model(dictionary.sentences(None, 200).unwrap_or_default()));
+    ui.set_dict_results(words_model(dictionary.common_words(None, 50).unwrap_or_default()));
+
+    {
+        let (ui_w, dictionary) = (ui.as_weak(), dictionary.clone());
+        ui.on_words_topic_selected(move |topic| {
+            let filter = if topic == "All" { None } else { Some(topic.as_str()) };
+            let list = dictionary.common_words(filter, 200).unwrap_or_default();
+            ui_w.unwrap().set_word_items(words_model(list));
+        });
+    }
+    {
+        let (ui_w, dictionary) = (ui.as_weak(), dictionary.clone());
+        ui.on_sentences_topic_selected(move |topic| {
+            let filter = if topic == "All" { None } else { Some(topic.as_str()) };
+            let list = dictionary.sentences(filter, 200).unwrap_or_default();
+            ui_w.unwrap().set_sentence_items(sentences_model(list));
+        });
+    }
+    {
+        let (ui_w, dictionary) = (ui.as_weak(), dictionary.clone());
+        ui.on_dict_search(move |query| {
+            let list = dictionary.search_words(&query, 80).unwrap_or_default();
+            ui_w.unwrap().set_dict_results(words_model(list));
         });
     }
 

@@ -1,0 +1,150 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { PillButton, Toggle, Card } from "widgets.slint";
+
+export struct WordItem {
+    jp: string,
+    reading: string,
+    has-reading: bool,
+    romaji: string,
+    meaning: string,
+    meta: string,
+}
+
+export component WordCard inherits Card {
+    in property <WordItem> item;
+    in property <bool> show-reading: true;
+    in property <bool> show-romaji: true;
+
+    HorizontalLayout {
+        padding: 16px;
+        spacing: 16px;
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            min-width: 150px;
+            Text {
+                text: root.item.jp;
+                color: Theme.text;
+                font-size: Theme.fs(24px);
+                font-weight: 600;
+            }
+            if root.show-reading && root.item.has-reading: Text {
+                text: root.item.reading;
+                color: Theme.accent;
+                font-size: Theme.fs(13px);
+            }
+            if root.show-romaji: Text {
+                text: root.item.romaji;
+                color: Theme.muted;
+                font-size: Theme.fs(12px);
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.item.meaning;
+                color: Theme.text;
+                font-size: Theme.fs(15px);
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.item.meta;
+                color: Theme.muted;
+                font-size: Theme.fs(12px);
+            }
+        }
+    }
+}
+
+export component WordsPage inherits Rectangle {
+    in property <[string]> topics;
+    in-out property <string> selected-topic: "All";
+    in property <[WordItem]> words;
+    in property <string> source-note;
+    in-out property <bool> show-reading: true;
+    in-out property <bool> show-romaji: true;
+
+    callback topic-selected(string);
+    callback settings-changed();
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 24px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Common words";
+                    color: Theme.text;
+                    font-size: Theme.fs(24px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.source-note;
+                    color: Theme.muted;
+                    font-size: Theme.fs(13px);
+                }
+            }
+            Rectangle { }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: end;
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        text: "Reading";
+                        checked <=> root.show-reading;
+                        toggled => {
+                            root.settings-changed();
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Toggle {
+                        text: "Romaji";
+                        checked <=> root.show-romaji;
+                        toggled => {
+                            root.settings-changed();
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            for t in root.topics: PillButton {
+                text: t;
+                primary: root.selected-topic == t;
+                clicked => {
+                    root.selected-topic = t;
+                    root.topic-selected(t);
+                }
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                for w in root.words: WordCard {
+                    item: w;
+                    show-reading: root.show-reading;
+                    show-romaji: root.show-romaji;
+                }
+            }
+        }
+    }
+}
