@@ -31,7 +31,8 @@ dev laptop is Arch Linux. Full detail is in `PLAN.md`, so open it only for the s
 - Logic goes in `crates/core` with tests, UI in `crates/app/ui/*.slint`.
 - Slint gotchas: do not name callbacks like enum keywords (`start`); give layouts explicit x/y/width/height
   to avoid binding loops; `ColorScheme` is built in, `Palette` is imported from `std-widgets.slint`.
-- Before every commit run: `cargo clippy --workspace --all-targets && cargo test --workspace`
+- Before every commit run: `cargo clippy --workspace --all-targets -q && cargo test --workspace -q`
+- Save tokens: do not poll/watch background builds or tests; wait for completion notification, and use `-q` so passing logs stay short.
 - Update this file and the `PLAN.md` progress table when a phase moves. Keep commits small.
 
 ## Commands
