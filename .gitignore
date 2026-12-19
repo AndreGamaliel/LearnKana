@@ -1,0 +1,6 @@
+/target
+*.db
+*.gguf
+/data/
+/audio/
+.DS_Store

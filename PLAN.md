@@ -1,0 +1,214 @@
+# LearnKana — Project Plan
+
+> Handoff document for any AI agent or contributor. Read this fully before writing code.
+> Status: **PLANNING ONLY. No code has been written yet.** Update the "Progress" section as work lands.
+
+## 1. Goal
+
+A native, offline-first desktop app to learn Japanese from zero, aimed at someone who wants to
+**work or study in Japan**. Minimalist, modern UI. Fully free, GitHub-hosted, license-clean.
+
+## 2. Owner / Environment
+
+| Item | Value |
+|---|---|
+| Target OS | **Windows 10 LTSC 2021** (no Microsoft Store, no WebView2, few language packs) |
+| Target PC | AMD RX 5700 XT (8 GB), 32 GB RAM |
+| Input device | XP-Pen drawing tablet (plain pointer input; **no pressure support needed for now**) |
+| UI language | English |
+| Study time | 1 hour+ per day |
+| Level | Complete beginner |
+| Dev machine (checked 2026-12-19) | Arch Linux, 4 cores, 7.6 GB RAM, rust/cargo 1.100.1, gcc, clang, cmake, git, sqlite3, python3, ffmpeg. **No rustup, no Windows cross toolchain, no Node.** |
+
+**Important:** the dev laptop is Linux, the target is Windows. Slint is cross-platform, so develop and
+test on Linux, but real Windows builds (and pen/tablet testing) must be done on the Windows PC or via
+CI (GitHub Actions `windows-latest`). Do not rely on Windows-only APIs without a fallback.
+
+## 3. Hard Requirements
+
+- **Native app** (no Electron/Tauri/WebView). Pure Rust.
+- **Works offline.** No network needed for any core feature after install.
+- **Runs on a clean Windows 10 LTSC**: no external runtimes, no Windows language/voice packs required.
+- **100% free and open-source friendly licensing** (see section 9).
+- **Minimalist, modern UI** with light + dark themes, customizable accent color.
+- Accessibility: adjustable font size, high-contrast option, keyboard navigation.
+
+## 4. Tech Stack
+
+| Layer | Choice |
+|---|---|
+| Language | Rust (stable) |
+| UI | **Slint** (GPL-3.0 option), Skia or femtovg renderer |
+| Canvas drawing | `tiny-skia` rendering into a `SharedPixelBuffer`, shown as a Slint `Image` |
+| Storage | SQLite via `rusqlite` (bundled): `dictionary.db` (read-only) + `progress.db` (user data) |
+| Japanese NLP | `lindera` with embedded IPADIC |
+| Romaji to kana | `wana_kana` crate (typing without a Japanese IME) |
+| SRS | `fsrs` crate |
+| Audio playback | `rodio` (bundled pre-generated clips) |
+| Local AI (optional) | `llama.cpp` bindings (Vulkan backend), user imports a GGUF file via in-app menu |
+| Data pipeline | Separate Rust crate/binary (`tools/data-builder`) that downloads and builds the DB |
+
+Workspace layout (proposed):
+
+```
+LearnKana/
+  PLAN.md
+  Cargo.toml              (workspace)
+  crates/
+    app/                  Slint UI + app logic
+    core/                 models, SRS, progress db, settings
+    nlp/                  tokenizer + grammar rules
+    stroke_check/         lenient handwriting readability checker
+    ai/                   optional local LLM integration
+  tools/data-builder/     builds dictionary.db and audio set
+  content/                lesson files (TOML/Markdown), editable
+  assets/                 fonts, icons
+  LICENSE, THIRD_PARTY_LICENSES.md
+```
+
+## 5. Features
+
+### 5.1 Kana
+Hiragana + katakana: basic, dakuten, handakuten, combos (きゃ etc.). Charts, audio, romaji toggle,
+quiz gates after each group of 5-10 characters.
+
+### 5.2 Common words
+Frequency-ranked from JMdict priority tags (`news1`, `ichi1`, `nf01-nf24`), grouped by JLPT level
+(N5 first) and topic (daily life, work, school, transport, food, numbers/time).
+
+### 5.3 Everyday sentences
+Tatoeba subset filtered to short sentences using N5/N4 vocabulary, polite forms preferred.
+Plus hand-curated survival and workplace phrases. Furigana + word breakdown via `lindera`.
+
+### 5.4 Writing practice (tablet)
+Modes: single kana -> row -> full chart -> word -> sentence. Later: kanji.
+
+**Canvas requirements (no pressure yet):**
+- Brush size adjustable (slider ~2-40 px, `[` and `]` hotkeys, live preview).
+- **Stabilizer** strength slider (0 = off): lazy-brush/string stabilizer + Catmull-Rom/Chaikin curve smoothing.
+  Line must finish at the real pen position on pen-up.
+- Undo, clear, toggle faint guide grid and ghost character.
+- Store points as `(x, y, t)` so pressure can be added later as an extra field.
+
+**Checker (intentionally LENIENT):** only decide "is it readable / is it the right character?".
+- Ignore stroke order and stroke count.
+- Compare the drawing's shape against a reference glyph rendered from KanjiVG (e.g. normalized bitmap
+  + chamfer/Hausdorff-style distance), with generous thresholds.
+- Friendly feedback: "Looks like あ", "Looks more like お".
+- Words/sentences: segment strokes into characters, then check each one.
+- Future option: small CNN via `tract` for better accuracy (not for v1).
+- Keep a set of recorded sample strokes in the repo to tune thresholds in tests.
+
+### 5.5 Dictionary
+Offline JMdict + KANJIDIC2 in SQLite with FTS. Search by romaji, kana, kanji, or English.
+
+### 5.6 Grammar checker (in MVP)
+Layered: (1) `lindera` tokenization and POS, (2) hand-written rules for common beginner mistakes
+(particles は/が/を/に/で, conjugation, です/ます consistency), (3) optional local AI explanation.
+
+### 5.7 Local AI (in MVP as an import menu)
+Built-in menu to **import a GGUF model file** and use it for "Explain my sentence", "Why is this wrong?",
+"Make it more polite". Models are NOT bundled. Show a recommended-models list with links. Runs on
+GPU through Vulkan if available, CPU fallback. Everything else works without it.
+
+### 5.8 Quizzes
+Kana recognition (multiple choice/typed romaji), word meaning, listening, sentence building,
+particle fill-in, writing quiz (reuses 5.4). Tracks accuracy, streaks, weak items (shown more often).
+
+### 5.9 Kanji (after MVP)
+~100 N5 kanji first, then N4. Stroke-by-stroke animation from KanjiVG, trace and write-from-memory
+(same lenient checker), readings and compound words.
+
+### 5.10 Settings and customization
+Theme (light / dark / system), accent color picker with calm presets, font size, high contrast,
+romaji toggle, furigana toggle (show / hide / auto-fade with progress), brush defaults,
+progress backup/export/import (JSON), about + credits page.
+
+## 6. Learning Design
+
+Guided path plus daily SRS review. Suggested daily session: Review (10-15 min) -> New lesson (15-20) ->
+Writing practice (15-20) -> Quiz or sentences (10-15) -> free time (dictionary, grammar, kanji).
+
+Stages: 0 Kana -> 1 Survival Japanese (greetings, self-intro, numbers, time; polite forms) ->
+2 Core N5 grammar -> 3 Kanji start -> 4 Work/study life (office phrases, basic keigo, transport, forms,
+housing, banking, city hall) -> 5 N4 grammar and kanji.
+
+Lesson content lives in editable TOML/Markdown files under `content/` (no recompile needed).
+
+## 7. UI / Design
+
+- Slim left sidebar: Home, Kana, Words, Sentences, Write, Dictionary, Grammar, Quiz, Kanji, Stats, Settings.
+- One focused task per screen, lots of whitespace, rounded cards, subtle motion.
+- Palette: calm sage-teal accent (default ~`#5E9C94`, dark mode `#7FB8AF`), warm off-white background
+  (`#F6F5F1`), soft charcoal (`#1E2224`). Feedback uses soft green/amber, avoid harsh red.
+- Fonts: Noto Sans JP (UI), a rounded Japanese font (e.g. Zen Maru Gothic) for large kana. Check
+  font licenses (OFL) and bundle them.
+- Large centered kana on cards. Keyboard shortcuts in quizzes.
+
+## 8. Audio
+
+Requirement: **100% free, natural, female voice, offline, redistributable**.
+- Pre-generate clips at build time (script in `tools/data-builder`), store as Opus/OGG. Do not rely on
+  Windows TTS (the Japanese voice is likely missing on LTSC).
+- Candidate #1: **Kokoro-82M** (Apache-2.0), Japanese female voices (`jf_*`).
+- Candidate #2: VOICEVOX (check each voice's credit and redistribution terms).
+- Backup for kana: open recordings (Wikimedia Commons / Tatoeba) if license allows.
+- Do a listening test and license check before committing to one. Record the decision here.
+- Do not commit large audio to git; generate in CI or publish as a release asset.
+
+## 9. Licensing (project goes on GitHub)
+
+- **App code: GPL-3.0** (compatible with Slint's GPLv3 option). Confirm all Rust crate licenses are compatible.
+- Data (kept separate from code, each keeps its own license, attribution required):
+  - JMdict / KANJIDIC2 (EDRDG): CC BY-SA 4.0
+  - KanjiVG: CC BY-SA 3.0
+  - Tatoeba: mostly CC BY 2.0 FR (some CC0), keep per-sentence attribution info
+  - IPADIC (via lindera): its own permissive license, include the notice
+- Repo contains **build scripts, not raw data dumps**. Generated DBs are release assets with license notes.
+- Maintain `THIRD_PARTY_LICENSES.md` and an in-app Credits page.
+- Local AI models are never bundled. The user imports them and accepts the model license.
+- Fonts: use OFL fonts only, include license files.
+
+## 10. Roadmap and Task Breakdown
+
+Work in small phases. Each phase should end in a working build and a short note in "Progress".
+
+- [ ] **Phase 0, Spike:** Cargo workspace, Slint window (light theme, sage-teal accent), pen canvas
+      with brush size + stabilizer sliders, undo/clear. Verify smoothness with the XP-Pen on Windows.
+- [ ] **Phase 1, Data pipeline:** `tools/data-builder` builds `dictionary.db` (JMdict, KANJIDIC2, KanjiVG
+      glyph data, Tatoeba subset, N5/N4 lists) and the audio set. Include license metadata.
+- [ ] **Phase 2, App shell:** sidebar navigation, theming (light/dark/accent), settings, accessibility,
+      `progress.db`, backup/export/import.
+- [ ] **Phase 3, Kana stage:** charts, audio, lessons from `content/`, SRS, quizzes with gates,
+      romaji-to-kana typing.
+- [ ] **Phase 4, Writing check:** lenient readability checker + feedback UI + tests with recorded strokes.
+- [ ] **Phase 5, Words, sentences, dictionary.**
+- [ ] **Phase 6, Grammar rules + local AI import menu.**
+- [ ] **Phase 7, Kanji** with stroke animations and tracing.
+- [ ] **Phase 8, Work/study scenario lessons, stats, Windows installer (MSI/NSIS), GitHub Actions CI.**
+
+MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
+
+## 11. Rules for Agents
+
+- Do the next unchecked phase only. Keep changes small and compile-clean (`cargo check`, `cargo clippy`, `cargo test`).
+- Never commit raw third-party datasets, model files, or large audio.
+- Keep lesson content in `content/`, never hard-coded in UI code.
+- Stay lenient in the handwriting checker. This is a beginner app, not a calligraphy grader.
+- Everything must work offline and on a clean Windows 10 LTSC.
+- Update this file's Progress section and tick checkboxes when a phase is done.
+
+## 12. Open Items
+
+- Choose and verify the TTS voice (Kokoro vs VOICEVOX) and license.
+- Decide installer tech (MSI via WiX vs NSIS) and CI setup.
+- Pick the exact font for large kana.
+- Decide the Windows build route: build on the Windows PC (needs Rust + MSVC Build Tools) or CI.
+- Windows PC build prerequisites to install: Rust (rustup, `stable-x86_64-pc-windows-msvc`), Visual Studio
+  Build Tools (C++ workload, Windows 10/11 SDK), Git, CMake (for llama.cpp), Vulkan SDK (for llama.cpp GPU).
+
+## Progress
+
+| Date | Note |
+|---|---|
+| 2026-12-19 | Plan written. Folder created. No code yet. |
