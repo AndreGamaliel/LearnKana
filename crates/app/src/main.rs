@@ -2,7 +2,8 @@ slint::include_modules!();
 
 use learnkana_core::{
     canvas::Canvas,
-    kana::{self, Script},
+    checker::{HandwritingChecker, Verdict},
+    kana::{self, Kana, Script},
     progress::Progress,
     session::{Session, SessionKind},
     settings::{parse_hex, to_hex, Settings, ThemeMode},
@@ -19,6 +20,9 @@ use std::{
 
 /// Fixed canvas resolution (square). The UI scales it to the available space.
 const CANVAS_SIZE: u32 = 800;
+
+/// Bundled Japanese font used by the handwriting checker.
+const FONT_BYTES: &[u8] = include_bytes!("../ui/fonts/MPLUSRounded1c-Regular.ttf");
 
 fn to_image(canvas: &Canvas) -> Image {
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(canvas.size(), canvas.size());
@@ -125,6 +129,29 @@ fn show_answer(ui: &MainWindow, s: &Session, progress: &Progress, ok: bool, chos
         format!("Not quite. Answer: {}", s.correct_text())
     };
     ui.set_quiz_feedback(text.into());
+}
+
+fn write_list() -> Vec<(&'static str, Kana)> {
+    kana::groups()
+        .iter()
+        .flat_map(|g| g.kana.iter().map(move |&k| (g.name, k)))
+        .collect()
+}
+
+fn clear_check_feedback(ui: &MainWindow) {
+    ui.set_write_check_verdict(0);
+    ui.set_write_check_message("".into());
+    ui.set_write_check_score("".into());
+}
+
+fn show_write_target(ui: &MainWindow, list: &[(&str, Kana)], idx: usize, script: Script) {
+    let (group_name, kana) = list[idx];
+    let glyph = kana.glyph(script);
+    ui.set_write_target_glyph(glyph.into());
+    ui.set_write_target_romaji(kana.romaji.into());
+    ui.set_write_target_meta(format!("{group_name} · {} / {}", idx + 1, list.len()).into());
+    ui.set_write_target_is_combo(glyph.chars().count() > 1);
+    clear_check_feedback(ui);
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -373,11 +400,19 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let s = CANVAS_SIZE as f32;
+    let write_items = Rc::new(write_list());
+    let write_idx = Rc::new(RefCell::new(0usize));
+    let write_script = Rc::new(RefCell::new(Script::Hiragana));
+    let checker = Rc::new(
+        HandwritingChecker::from_font_bytes(FONT_BYTES).expect("valid bundled Japanese font"),
+    );
+    show_write_target(&ui, &write_items, 0, Script::Hiragana);
 
     {
         let (ui_w, canvas, started) = (ui.as_weak(), canvas.clone(), started.clone());
         ui.on_pen_down(move |x, y| {
             let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
             *started.borrow_mut() = Instant::now();
             let mut c = canvas.borrow_mut();
             c.begin(x * s, y * s, 0, ui.get_brush_size(), ui.get_stabilizer());
@@ -404,17 +439,104 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let (ui_w, canvas) = (ui.as_weak(), canvas.clone());
         ui.on_undo(move || {
+            let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
             let mut c = canvas.borrow_mut();
             c.undo();
-            ui_w.unwrap().set_canvas_image(to_image(&c));
+            ui.set_canvas_image(to_image(&c));
         });
     }
     {
         let (ui_w, canvas) = (ui.as_weak(), canvas.clone());
         ui.on_clear(move || {
+            let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
             let mut c = canvas.borrow_mut();
             c.clear();
-            ui_w.unwrap().set_canvas_image(to_image(&c));
+            ui.set_canvas_image(to_image(&c));
+        });
+    }
+    {
+        let (ui_w, canvas, checker, write_items, write_idx, write_script) = (
+            ui.as_weak(),
+            canvas.clone(),
+            checker.clone(),
+            write_items.clone(),
+            write_idx.clone(),
+            write_script.clone(),
+        );
+        ui.on_write_check(move || {
+            let ui = ui_w.unwrap();
+            let (_, target) = write_items[*write_idx.borrow()];
+            let script = *write_script.borrow();
+            let res = checker.check(script, &target, canvas.borrow().strokes());
+            let code = match res.verdict {
+                Verdict::Pass => 1,
+                Verdict::Close => 2,
+                Verdict::Wrong | Verdict::Empty => 3,
+            };
+            ui.set_write_check_verdict(code);
+            ui.set_write_check_message(res.message.into());
+            let score_txt = if res.verdict == Verdict::Empty {
+                String::new()
+            } else {
+                format!("{}%", res.score)
+            };
+            ui.set_write_check_score(score_txt.into());
+        });
+    }
+    {
+        let (ui_w, canvas, write_items, write_idx, write_script) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_items.clone(),
+            write_idx.clone(),
+            write_script.clone(),
+        );
+        ui.on_write_prev(move || {
+            let ui = ui_w.unwrap();
+            let mut idx = write_idx.borrow_mut();
+            *idx = if *idx == 0 { write_items.len() - 1 } else { *idx - 1 };
+            let mut c = canvas.borrow_mut();
+            c.clear();
+            ui.set_canvas_image(to_image(&c));
+            show_write_target(&ui, &write_items, *idx, *write_script.borrow());
+        });
+    }
+    {
+        let (ui_w, canvas, write_items, write_idx, write_script) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_items.clone(),
+            write_idx.clone(),
+            write_script.clone(),
+        );
+        ui.on_write_next(move || {
+            let ui = ui_w.unwrap();
+            let mut idx = write_idx.borrow_mut();
+            *idx = (*idx + 1) % write_items.len();
+            let mut c = canvas.borrow_mut();
+            c.clear();
+            ui.set_canvas_image(to_image(&c));
+            show_write_target(&ui, &write_items, *idx, *write_script.borrow());
+        });
+    }
+    {
+        let (ui_w, canvas, write_items, write_idx, write_script) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_items.clone(),
+            write_idx.clone(),
+            write_script.clone(),
+        );
+        ui.on_write_script_changed(move |i| {
+            let ui = ui_w.unwrap();
+            let script = script_from(i);
+            *write_script.borrow_mut() = script;
+            let mut c = canvas.borrow_mut();
+            c.clear();
+            ui.set_canvas_image(to_image(&c));
+            show_write_target(&ui, &write_items, *write_idx.borrow(), script);
         });
     }
     {

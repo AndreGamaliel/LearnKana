@@ -33,11 +33,11 @@ keeps the focus on learning.
 ## Current state
 
 - Sidebar app shell (Home, Kana, Practice, Write, Settings)
-- Kana charts (hiragana and katakana) and quick quizzes (multiple choice or typed romaji) with a spaced-repetition schedule saved locally
-- Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast. Saved automatically.
+- Home daily summary (due cards, studied count, accuracy, unlocked rows)
+- Kana charts (hiragana and katakana), quizzes (multiple choice or typed romaji), SRS review-due mode, and row-by-row unlock progression
+- Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast, and JSON progress backup export/import
 - Keyboard navigation (Tab, Space/Enter, arrow keys on sliders)
-- Writing canvas with adjustable **brush size** and a **stabilizer** (lazy-brush rope plus curve smoothing)
-- Undo, clear, optional guide grid
+- Writing canvas with adjustable **brush size**, **stabilizer**, optional **ghost trace guide**, target kana selector, and a **lenient readability checker** (ignores stroke order)
 
 Pen pressure is not supported yet (the XP-Pen works as a regular pointer).
 
@@ -82,6 +82,7 @@ Raw datasets, audio and AI models are not stored in this repository.
 |---|---|---|
 | [Slint](https://slint.dev) | Native UI toolkit | GPL-3.0 (used under its GPLv3 option) |
 | [tiny-skia](https://github.com/linebender/tiny-skia) | Software rasterizer for the writing canvas | BSD-3-Clause |
+| [fontdue](https://github.com/mooman219/fontdue) | Font glyph rasterizer for the handwriting checker | MIT or Apache-2.0 |
 | [Rounded M+ 1c](https://fonts.google.com/specimen/M+PLUS+Rounded+1c) by the M+ FONTS Project | UI and kana font (bundled) | SIL Open Font License 1.1 |
 | [rusqlite](https://github.com/rusqlite/rusqlite) / SQLite | Local progress database | MIT / public domain |
 | [serde](https://serde.rs), serde_json, [dirs](https://github.com/soc/dirs-rs) | Settings and backups | MIT or Apache-2.0 |

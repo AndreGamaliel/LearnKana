@@ -69,12 +69,25 @@ export component MainWindow inherits Window {
     in-out property <float> brush-size: 14;
     in-out property <float> stabilizer: 0.4;
     in-out property <bool> show-guide: true;
+    in-out property <bool> show-ghost: true;
+    in-out property <int> write-script: 0;
+    in property <string> write-target-glyph: "あ";
+    in property <string> write-target-romaji: "a";
+    in property <string> write-target-meta: "Vowels · 1 / 104";
+    in property <bool> write-target-is-combo: false;
+    in property <int> write-check-verdict: 0;
+    in property <string> write-check-message;
+    in property <string> write-check-score;
 
     callback pen-down(float, float);
     callback pen-move(float, float);
     callback pen-up();
     callback undo();
     callback clear();
+    callback write-check();
+    callback write-prev();
+    callback write-next();
+    callback write-script-changed(int);
     callback save-settings();
     callback accent-hex-entered(string);
     // 0 = light, 1 = dark, +2 when high contrast. Rust picks the ink color from it.
@@ -264,6 +277,15 @@ export component MainWindow inherits Window {
             brush-size <=> root.brush-size;
             stabilizer <=> root.stabilizer;
             show-guide <=> root.show-guide;
+            show-ghost <=> root.show-ghost;
+            write-script <=> root.write-script;
+            target-glyph: root.write-target-glyph;
+            target-romaji: root.write-target-romaji;
+            target-meta: root.write-target-meta;
+            target-is-combo: root.write-target-is-combo;
+            check-verdict: root.write-check-verdict;
+            check-message: root.write-check-message;
+            check-score: root.write-check-score;
             pen-down(x, y) => {
                 root.pen-down(x, y);
             }
@@ -278,6 +300,18 @@ export component MainWindow inherits Window {
             }
             clear => {
                 root.clear();
+            }
+            check-drawing => {
+                root.write-check();
+            }
+            prev-kana => {
+                root.write-prev();
+            }
+            next-kana => {
+                root.write-next();
+            }
+            script-changed(i) => {
+                root.write-script-changed(i);
             }
             settings-changed => {
                 root.save-settings();

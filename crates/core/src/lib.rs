@@ -1,6 +1,7 @@
 //! LearnKana core logic (UI independent).
 
 pub mod canvas;
+pub mod checker;
 pub mod kana;
 pub mod progress;
 pub mod quiz;

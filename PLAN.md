@@ -181,7 +181,7 @@ Work in small phases. Each phase should end in a working build and a short note 
       `progress.db`, backup/export/import (JSON export/import buttons in Settings).
 - [~] **Phase 3, Kana stage (done: kana tables, chart page, Practice quiz with choice/typed answers, SRS review-due mode, Home daily summary, row unlock gating; TODO: audio, content/*.toml lessons):** charts, audio, lessons from `content/`, SRS, quizzes with gates,
       romaji-to-kana typing.
-- [ ] **Phase 4, Writing check:** lenient readability checker + feedback UI + tests with recorded strokes.
+- [x] **Phase 4, Writing check:** lenient readability checker (`checker.rs` using `fontdue` + normalized Chamfer distance, ignores stroke order/count) + target kana selector, optional ghost guide, and friendly feedback UI + sample-stroke tests.
 - [ ] **Phase 5, Words, sentences, dictionary.**
 - [ ] **Phase 6, Grammar rules + local AI import menu.**
 - [ ] **Phase 7, Kanji** with stroke animations and tracing.
@@ -216,3 +216,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | 2026-12-19 | Phase 2 (partial): sidebar (Home/Write/Settings), custom accent-aware widgets, light/dark/system, accent presets + hex, text scale, high contrast, persisted settings. 9 tests pass, clippy clean. |
 | 2026-12-19 | Phase 3 (partial): kana data, SRS, progress.db, quiz sessions, Kana chart + Practice pages, bundled Rounded M+ 1c font (OFL). Tests pass, clippy clean. |
 | 2026-12-19 | Phase 2 done + Phase 3 SRS loop: Review-due mode, Home daily summary, 80% row-unlock gating per script, Settings JSON backup export/import buttons. 28 tests pass, clippy clean. |
+| 2026-12-19 | Phase 4 done: lenient handwriting readability checker (`fontdue` + normalized Chamfer distance), Write page target selector + ghost trace guide + feedback panel. 34 tests pass, clippy clean. |
