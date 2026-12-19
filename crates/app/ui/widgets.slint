@@ -1,0 +1,266 @@
+// Small custom widgets so the whole app follows the Theme (accent color, high contrast,
+// text scale) and is usable with the keyboard (Tab to focus, Space/Enter to activate).
+
+import { Theme } from "theme.slint";
+
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary: false;
+    callback clicked();
+
+    forward-focus: fs;
+    preferred-width: lbl.preferred-width + 36px;
+    height: 36px;
+    border-radius: 18px;
+    background: root.primary ? Theme.accent : (ta.has-hover ? Theme.hover : transparent);
+    border-width: fs.has-focus ? 2px : 1px;
+    border-color: fs.has-focus ? Theme.text : (root.primary ? Theme.accent : Theme.border);
+
+    lbl := Text {
+        text: root.text;
+        color: root.primary ? Theme.on-accent : Theme.text;
+        font-size: Theme.fs(14px);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+
+    fs := FocusScope {
+        focus-on-tab-navigation: true;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked: false;
+    callback toggled();
+
+    forward-focus: fs;
+    height: 28px;
+    preferred-width: 40px + 10px + lbl.preferred-width;
+
+    track := Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 40px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.checked ? Theme.accent : Theme.track;
+        border-width: fs.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: root.checked ? Theme.on-accent : (Theme.dark ? #e8e6e1 : #ffffff);
+            x: root.checked ? parent.width - self.width - 3px : 3px;
+            y: (parent.height - self.height) / 2;
+            animate x { duration: 120ms; easing: ease-out; }
+        }
+    }
+
+    lbl := Text {
+        x: 50px;
+        width: parent.width - 50px;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.fs(14px);
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => {
+            fs.focus();
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+
+    fs := FocusScope {
+        focus-on-tab-navigation: true;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.checked = !root.checked;
+                root.toggled();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component AccentSlider inherits Rectangle {
+    in property <float> minimum: 0;
+    in property <float> maximum: 1;
+    in property <float> step: 0.05;
+    in-out property <float> value: 0;
+    // Fired when the user finishes a change (mouse release or key press).
+    callback released();
+
+    forward-focus: fs;
+    height: 28px;
+    min-width: 100px;
+    preferred-width: 200px;
+
+    property <float> fraction: (root.value - root.minimum) / (root.maximum - root.minimum);
+
+    function set-from(x: length) {
+        root.value = root.minimum + max(0.0, min(1.0, (x - 9px) / (root.width - 18px))) * (root.maximum - root.minimum);
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.track;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 9px + (root.width - 18px) * root.fraction;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
+
+    Rectangle {
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        x: (root.width - 18px) * root.fraction;
+        y: (parent.height - self.height) / 2;
+        background: Theme.accent;
+        border-width: fs.has-focus ? 3px : 2px;
+        border-color: fs.has-focus ? Theme.text : Theme.card;
+    }
+
+    ta := TouchArea {
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left) {
+                if (e.kind == PointerEventKind.down) {
+                    fs.focus();
+                    root.set-from(self.mouse-x);
+                } else if (e.kind == PointerEventKind.up) {
+                    root.released();
+                }
+            }
+        }
+        moved => {
+            root.set-from(self.mouse-x);
+        }
+    }
+
+    fs := FocusScope {
+        focus-on-tab-navigation: true;
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow) {
+                root.value = max(root.minimum, root.value - root.step);
+                root.released();
+                return accept;
+            }
+            if (e.text == Key.RightArrow) {
+                root.value = min(root.maximum, root.value + root.step);
+                root.released();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    callback clicked();
+
+    forward-focus: fs;
+    height: 42px;
+    border-radius: 12px;
+    background: root.active ? Theme.accent.with-alpha(0.16) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent;
+
+    Text {
+        x: 16px;
+        width: parent.width - 32px;
+        text: root.text;
+        color: root.active ? Theme.accent : Theme.text;
+        font-size: Theme.fs(15px);
+        font-weight: root.active ? 600 : 400;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+
+    fs := FocusScope {
+        focus-on-tab-navigation: true;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+export component Swatch inherits Rectangle {
+    in property <color> swatch;
+    in property <bool> selected: false;
+    callback clicked();
+
+    forward-focus: fs;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: root.swatch;
+    border-width: (root.selected || fs.has-focus) ? 3px : 1px;
+    border-color: (root.selected || fs.has-focus) ? Theme.text : Theme.border;
+
+    ta := TouchArea {
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+
+    fs := FocusScope {
+        focus-on-tab-navigation: true;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+}

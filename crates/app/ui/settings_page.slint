@@ -1,0 +1,229 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { AccentSlider, Toggle, PillButton, Card, Swatch } from "widgets.slint";
+
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: Theme.fs(16px);
+    font-weight: 600;
+}
+
+component RowLabel inherits Text {
+    color: Theme.muted;
+    font-size: Theme.fs(13px);
+    vertical-alignment: center;
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <string> app-version;
+    in-out property <float> brush-size: 14;
+    in-out property <float> stabilizer: 0.4;
+    in-out property <bool> show-guide: true;
+
+    // Fired whenever a setting changes and should be saved.
+    callback save-settings();
+    callback accent-hex-entered(string);
+
+    ScrollView {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            alignment: start;
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Settings";
+                    color: Theme.text;
+                    font-size: Theme.fs(24px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Changes are saved automatically.";
+                    color: Theme.muted;
+                    font-size: Theme.fs(13px);
+                }
+            }
+
+            // Appearance
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    SectionTitle {
+                        text: "Appearance";
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        RowLabel {
+                            text: "Theme";
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            PillButton {
+                                text: "System";
+                                primary: Theme.mode == 0;
+                                clicked => {
+                                    Theme.mode = 0;
+                                    root.save-settings();
+                                }
+                            }
+                            PillButton {
+                                text: "Light";
+                                primary: Theme.mode == 1;
+                                clicked => {
+                                    Theme.mode = 1;
+                                    root.save-settings();
+                                }
+                            }
+                            PillButton {
+                                text: "Dark";
+                                primary: Theme.mode == 2;
+                                clicked => {
+                                    Theme.mode = 2;
+                                    root.save-settings();
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        RowLabel {
+                            text: "Accent color   " + Theme.accent-hex;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            for c in [#5e9c94, #6f93b8, #8f7fb8, #b8955f, #b97f8e, #7a9a6a]: Swatch {
+                                swatch: c;
+                                selected: Theme.accent-base == c;
+                                clicked => {
+                                    Theme.accent-base = c;
+                                    root.save-settings();
+                                }
+                            }
+                            Rectangle {
+                                width: 12px;
+                            }
+                            LineEdit {
+                                width: 130px;
+                                placeholder-text: "#RRGGBB";
+                                accepted(t) => {
+                                    root.accent-hex-entered(t);
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        RowLabel {
+                            text: "Text size   " + Math.round(Theme.font-scale * 100) + "%";
+                        }
+                        AccentSlider {
+                            minimum: 0.8;
+                            maximum: 1.6;
+                            step: 0.05;
+                            max-width: 320px;
+                            value <=> Theme.font-scale;
+                            released => {
+                                root.save-settings();
+                            }
+                        }
+                    }
+
+                    Toggle {
+                        text: "High contrast";
+                        checked <=> Theme.high-contrast;
+                        toggled => {
+                            root.save-settings();
+                        }
+                    }
+                }
+            }
+
+            // Writing defaults
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+                    SectionTitle {
+                        text: "Writing";
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        RowLabel {
+                            text: "Brush size   " + Math.round(root.brush-size);
+                        }
+                        AccentSlider {
+                            minimum: 4;
+                            maximum: 60;
+                            step: 2;
+                            max-width: 320px;
+                            value <=> root.brush-size;
+                            released => {
+                                root.save-settings();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        RowLabel {
+                            text: "Stabilizer   " + (root.stabilizer < 0.02 ? "off" : Math.round(root.stabilizer * 100) + "%");
+                        }
+                        AccentSlider {
+                            minimum: 0;
+                            maximum: 1;
+                            step: 0.05;
+                            max-width: 320px;
+                            value <=> root.stabilizer;
+                            released => {
+                                root.save-settings();
+                            }
+                        }
+                    }
+
+                    Toggle {
+                        text: "Show writing guide";
+                        checked <=> root.show-guide;
+                        toggled => {
+                            root.save-settings();
+                        }
+                    }
+                }
+            }
+
+            // About
+            Card {
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 6px;
+                    SectionTitle {
+                        text: "About";
+                    }
+                    Text {
+                        text: "LearnKana " + root.app-version;
+                        color: Theme.text;
+                        font-size: Theme.fs(14px);
+                    }
+                    Text {
+                        text: "Free and open source (GPL-3.0). Credits and data licenses are listed in the README on GitHub.";
+                        color: Theme.muted;
+                        font-size: Theme.fs(13px);
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

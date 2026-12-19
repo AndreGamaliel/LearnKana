@@ -6,7 +6,7 @@ LearnKana is aimed at beginners who want to **work or study in Japan**. It start
 katakana and grows into everyday words, sentences, grammar and kanji. A minimalist, modern interface
 keeps the focus on learning.
 
-> **Status: early development (Phase 0).** Only the handwriting canvas exists so far.
+> **Status: early development.** The app shell, settings and handwriting canvas exist so far.
 > See [PLAN.md](PLAN.md) for the full roadmap.
 
 ## Goals
@@ -30,11 +30,13 @@ keeps the focus on learning.
 | Quizzes and SRS | Spaced-repetition reviews and several quiz types |
 | Kanji | Stroke animations, tracing and compound words (after the MVP) |
 
-## Current state (Phase 0)
+## Current state
 
+- Sidebar app shell (Home, Write, Settings)
+- Settings: light/dark/system theme, accent color (presets or hex), text size, high contrast. Saved automatically.
+- Keyboard navigation (Tab, Space/Enter, arrow keys on sliders)
 - Writing canvas with adjustable **brush size** and a **stabilizer** (lazy-brush rope plus curve smoothing)
 - Undo, clear, optional guide grid
-- Light and dark theme
 
 Pen pressure is not supported yet (the XP-Pen works as a regular pointer).
 

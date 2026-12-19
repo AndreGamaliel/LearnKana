@@ -1,0 +1,230 @@
+import { Theme } from "theme.slint";
+import { AccentSlider, Toggle, PillButton, Card } from "widgets.slint";
+
+export component WritePage inherits Rectangle {
+    in property <image> canvas-image;
+    in-out property <float> brush-size: 14;
+    in-out property <float> stabilizer: 0.4;
+    in-out property <bool> show-guide: true;
+
+    // Pointer positions are normalized to 0..1 across the canvas.
+    callback pen-down(float, float);
+    callback pen-move(float, float);
+    callback pen-up();
+    callback undo();
+    callback clear();
+    callback settings-changed();
+
+    // Space left for the header, toolbar, footer and spacing is subtracted from the height.
+    property <length> side: max(180px, min(root.width - 48px, root.height - 252px));
+    // The canvas is rendered at 800 px, so convert the brush size to logical pixels.
+    property <length> brush-preview: root.brush-size * root.side / 800;
+
+    forward-focus: page-focus;
+
+    page-focus := FocusScope {
+        width: root.width;
+        height: root.height;
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if (event.text == "[") {
+                root.brush-size = max(4, root.brush-size - 2);
+                root.settings-changed();
+                return accept;
+            }
+            if (event.text == "]") {
+                root.brush-size = min(60, root.brush-size + 2);
+                root.settings-changed();
+                return accept;
+            }
+            if (event.modifiers.control && event.text == "z") {
+                root.undo();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            // Explicit geometry keeps the canvas size from feeding back into the window size.
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: root.height;
+            padding: 24px;
+            spacing: 16px;
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "Write";
+                    color: Theme.text;
+                    font-size: Theme.fs(24px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Practice drawing kana. Nothing is graded yet.";
+                    color: Theme.muted;
+                    font-size: Theme.fs(13px);
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                card := Rectangle {
+                    width: root.side;
+                    height: root.side;
+                    background: Theme.card;
+                    border-radius: 20px;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    clip: true;
+
+                    if root.show-guide: Rectangle {
+                        x: 0;
+                        y: parent.height / 2 - 0.5px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.guide;
+                    }
+                    if root.show-guide: Rectangle {
+                        x: parent.width / 2 - 0.5px;
+                        y: 0;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.guide;
+                    }
+
+                    Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: root.canvas-image;
+                        image-fit: fill;
+                    }
+
+                    TouchArea {
+                        mouse-cursor: crosshair;
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.left) {
+                                if (e.kind == PointerEventKind.down) {
+                                    page-focus.focus();
+                                    root.pen-down(self.mouse-x / self.width, self.mouse-y / self.height);
+                                } else if (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                                    root.pen-up();
+                                }
+                            }
+                        }
+                        moved => {
+                            root.pen-move(self.mouse-x / self.width, self.mouse-y / self.height);
+                        }
+                    }
+                }
+            }
+
+            Card {
+                height: 96px;
+
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 24px;
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: center;
+                        Text {
+                            text: "Brush size  " + Math.round(root.brush-size);
+                            color: Theme.muted;
+                            font-size: Theme.fs(12px);
+                        }
+                        AccentSlider {
+                            minimum: 4;
+                            maximum: 60;
+                            step: 2;
+                            value <=> root.brush-size;
+                            released => {
+                                root.settings-changed();
+                            }
+                        }
+                    }
+
+                    // Brush preview at true on-screen size.
+                    Rectangle {
+                        width: 64px;
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        Rectangle {
+                            width: min(56px, max(3px, root.brush-preview));
+                            height: self.width;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: self.width / 2;
+                            background: Theme.text;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: center;
+                        Text {
+                            text: "Stabilizer  " + (root.stabilizer < 0.02 ? "off" : Math.round(root.stabilizer * 100) + "%");
+                            color: Theme.muted;
+                            font-size: Theme.fs(12px);
+                        }
+                        AccentSlider {
+                            minimum: 0;
+                            maximum: 1;
+                            step: 0.05;
+                            value <=> root.stabilizer;
+                            released => {
+                                root.settings-changed();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Toggle {
+                            text: "Guide";
+                            checked <=> root.show-guide;
+                            toggled => {
+                                root.settings-changed();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        VerticalLayout {
+                            alignment: center;
+                            PillButton {
+                                text: "Undo";
+                                clicked => {
+                                    root.undo();
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            PillButton {
+                                text: "Clear";
+                                clicked => {
+                                    root.clear();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                text: "[ ]  brush size      Ctrl+Z  undo";
+                color: Theme.muted;
+                font-size: Theme.fs(12px);
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

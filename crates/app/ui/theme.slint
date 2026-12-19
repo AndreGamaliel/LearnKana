@@ -1,0 +1,30 @@
+// Central theme. Colors react to light/dark mode, high contrast and the user's accent color.
+
+export global Theme {
+    // 0 = system, 1 = light, 2 = dark
+    in-out property <int> mode: 0;
+    // Filled in once at startup from the OS color scheme.
+    in-out property <bool> system-dark: false;
+    in-out property <color> accent-base: #5e9c94;
+    in-out property <string> accent-hex: "#5E9C94";
+    in-out property <float> font-scale: 1.0;
+    in-out property <bool> high-contrast: false;
+
+    out property <bool> dark: mode == 0 ? system-dark : mode == 2;
+
+    out property <color> accent: dark ? accent-base.brighter(0.25) : accent-base;
+    out property <color> on-accent: dark ? #101415 : #ffffff;
+    out property <color> bg: high-contrast ? (dark ? #000000 : #ffffff) : (dark ? #1e2224 : #f6f5f1);
+    out property <color> card: high-contrast ? (dark ? #0a0a0a : #ffffff) : (dark ? #272c2f : #ffffff);
+    out property <color> border: high-contrast ? (dark ? #ffffff : #000000) : (dark ? #394044 : #e4e2da);
+    out property <color> text: high-contrast ? (dark ? #ffffff : #000000) : (dark ? #e8e6e1 : #263238);
+    out property <color> muted: high-contrast ? (dark ? #ffffff : #000000) : (dark ? #9aa5aa : #66737a);
+    out property <color> guide: high-contrast ? (dark ? #777777 : #888888) : (dark ? #333a3e : #ece9e1);
+    out property <color> track: high-contrast ? (dark ? #aaaaaa : #555555) : (dark ? #3a4146 : #d9d6cc);
+    out property <color> hover: dark ? #ffffff14 : #00000010;
+
+    // Scales a base font size by the user's text-size setting.
+    pure public function fs(base: length) -> length {
+        return base * font-scale;
+    }
+}

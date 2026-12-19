@@ -177,7 +177,7 @@ Work in small phases. Each phase should end in a working build and a short note 
       with brush size + stabilizer sliders, undo/clear. Verify smoothness with the XP-Pen on Windows.
 - [ ] **Phase 1, Data pipeline:** `tools/data-builder` builds `dictionary.db` (JMdict, KANJIDIC2, KanjiVG
       glyph data, Tatoeba subset, N5/N4 lists) and the audio set. Include license metadata.
-- [ ] **Phase 2, App shell:** sidebar navigation, theming (light/dark/accent), settings, accessibility,
+- [~] **Phase 2, App shell (done: sidebar, themes, accent, text size, high contrast, settings.json, keyboard focus; TODO: progress.db, backup/export/import):** sidebar navigation, theming (light/dark/accent), settings, accessibility,
       `progress.db`, backup/export/import.
 - [ ] **Phase 3, Kana stage:** charts, audio, lessons from `content/`, SRS, quizzes with gates,
       romaji-to-kana typing.
@@ -213,3 +213,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 |---|---|
 | 2026-12-19 | Plan written. Folder created. No code yet. |
 | 2026-12-19 | Phase 0 code: workspace (`crates/core`, `crates/app`), Slint window, tiny-skia canvas, brush size, lazy-brush stabilizer + Catmull-Rom smoothing, undo/clear, light/dark. Core tests pass, clippy clean on Linux. TODO: verify on Windows with XP-Pen. |
+| 2026-12-19 | Phase 2 (partial): sidebar (Home/Write/Settings), custom accent-aware widgets, light/dark/system, accent presets + hex, text scale, high contrast, persisted settings. 9 tests pass, clippy clean. |

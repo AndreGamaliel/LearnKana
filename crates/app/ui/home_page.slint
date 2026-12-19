@@ -1,0 +1,79 @@
+import { Theme } from "theme.slint";
+import { PillButton, Card } from "widgets.slint";
+
+export component HomePage inherits Rectangle {
+    callback open-write();
+
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: 32px;
+        spacing: 20px;
+        alignment: start;
+
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "Welcome to LearnKana";
+                color: Theme.text;
+                font-size: Theme.fs(28px);
+                font-weight: 600;
+            }
+            Text {
+                text: "Learn Japanese from zero, fully offline.";
+                color: Theme.muted;
+                font-size: Theme.fs(15px);
+            }
+        }
+
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+                Text {
+                    text: "Available now";
+                    color: Theme.text;
+                    font-size: Theme.fs(16px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: "A writing canvas with adjustable brush size and a stroke stabilizer. Try it with your drawing tablet.";
+                    color: Theme.muted;
+                    font-size: Theme.fs(14px);
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    PillButton {
+                        text: "Open writing practice";
+                        primary: true;
+                        clicked => {
+                            root.open-write();
+                        }
+                    }
+                }
+            }
+        }
+
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 8px;
+                Text {
+                    text: "Coming next";
+                    color: Theme.text;
+                    font-size: Theme.fs(16px);
+                    font-weight: 600;
+                }
+                Text {
+                    text: "Hiragana and katakana lessons, quizzes with spaced repetition, a built-in dictionary, common words and sentences, a grammar checker, and kanji.";
+                    color: Theme.muted;
+                    font-size: Theme.fs(14px);
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}
