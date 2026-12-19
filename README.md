@@ -1,0 +1,111 @@
+# LearnKana
+
+A native, offline-first desktop app for learning Japanese from zero, built in Rust.
+
+LearnKana is aimed at beginners who want to **work or study in Japan**. It starts with hiragana and
+katakana and grows into everyday words, sentences, grammar and kanji. A minimalist, modern interface
+keeps the focus on learning.
+
+> **Status: early development (Phase 0).** Only the handwriting canvas exists so far.
+> See [PLAN.md](PLAN.md) for the full roadmap.
+
+## Goals
+
+- **Native and offline.** No Electron or web view, and no internet needed for core features.
+- **Runs on a clean Windows 10 LTSC.** No extra runtimes or language packs required.
+- **Free and open source.** Code under GPL-3.0, with clearly attributed open data.
+- **Minimalist and customizable.** Light and dark themes, accent color, font size, accessibility options.
+
+## Planned features
+
+| Area | Description |
+|---|---|
+| Kana | Hiragana and katakana charts, audio, quizzes |
+| Common words | Frequency-ranked vocabulary grouped by JLPT level and topic |
+| Sentences | Short everyday and workplace sentences with furigana and word breakdown |
+| Writing practice | Write kana, words and sentences with a drawing tablet. A lenient checker tells you whether your writing is readable (stroke order is not enforced). |
+| Dictionary | Built-in offline Japanese-English dictionary and kanji lookup |
+| Grammar checker | Rule-based checks for common beginner mistakes, plus an optional local AI helper |
+| Local AI (optional) | Import your own GGUF model from a menu to explain and correct your sentences, fully offline |
+| Quizzes and SRS | Spaced-repetition reviews and several quiz types |
+| Kanji | Stroke animations, tracing and compound words (after the MVP) |
+
+## Current state (Phase 0)
+
+- Writing canvas with adjustable **brush size** and a **stabilizer** (lazy-brush rope plus curve smoothing)
+- Undo, clear, optional guide grid
+- Light and dark theme
+
+Pen pressure is not supported yet (the XP-Pen works as a regular pointer).
+
+## Building
+
+Requirements: a recent stable Rust toolchain.
+
+- **Linux:** a C toolchain plus the usual windowing libraries (fontconfig, freetype, wayland or X11,
+  xkbcommon, mesa).
+- **Windows 10/11:** Rust with the `stable-x86_64-pc-windows-msvc` toolchain and the Visual Studio
+  Build Tools ("Desktop development with C++" workload).
+
+```bash
+git clone https://github.com/AndreGamaliel/LearnKana.git
+cd LearnKana
+cargo run --release -p learnkana
+```
+
+Run the tests with `cargo test --workspace`.
+
+## Project layout
+
+```
+crates/core   Drawing strokes, stabilizer, rasterizer (UI independent)
+crates/app    Slint user interface and application entry point
+PLAN.md       Plan, architecture and roadmap
+```
+
+## License
+
+LearnKana's source code is licensed under the **GNU General Public License v3.0 or later**.
+See [LICENSE](LICENSE).
+
+Third-party data and assets keep their own licenses and are **not** relicensed by this project.
+Raw datasets, audio and AI models are not stored in this repository.
+
+## Credits
+
+### Used now
+
+| Project | Use | License |
+|---|---|---|
+| [Slint](https://slint.dev) | Native UI toolkit | GPL-3.0 (used under its GPLv3 option) |
+| [tiny-skia](https://github.com/linebender/tiny-skia) | Software rasterizer for the writing canvas | BSD-3-Clause |
+
+The crates these depend on are credited by their respective authors. Run `cargo tree` or see each
+crate's metadata for the full list.
+
+### Planned (not yet included)
+
+These will be added, with full attribution in the app's Credits page and in `THIRD_PARTY_LICENSES.md`,
+as each feature lands. Please check each project for its exact current terms.
+
+| Resource | Planned use | License |
+|---|---|---|
+| [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) and [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project) by the [Electronic Dictionary Research and Development Group](https://www.edrdg.org/) | Dictionary, word frequency, kanji data | CC BY-SA 4.0 (EDRDG licence) |
+| [KanjiVG](https://kanjivg.tagaini.net/) by Ulrich Apel and contributors | Character shapes and stroke animations | CC BY-SA 3.0 |
+| [Tatoeba](https://tatoeba.org) | Example sentences and translations | Mostly CC BY 2.0 FR (some CC0) |
+| [Lindera](https://github.com/lindera/lindera) and IPADIC | Japanese tokenization | MIT, IPADIC license |
+| [wana_kana](https://crates.io/crates/wana_kana) | Romaji to kana conversion | MIT |
+| [fsrs-rs](https://github.com/open-spaced-repetition/fsrs-rs) | Spaced repetition scheduling | BSD-3-Clause |
+| [rodio](https://github.com/RustAudio/rodio) | Audio playback | MIT or Apache-2.0 |
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | Candidate for generating female Japanese voice clips (a final choice is still pending a listening test and license review) | Apache-2.0 |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | Running the optional local AI model | MIT |
+| [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP) | Japanese UI font | SIL Open Font License 1.1 |
+
+AI models are never bundled. If you import one, its license is between you and the model's authors.
+
+Many thanks to all the open-source and open-data communities that make a project like this possible.
+
+## Contributing
+
+The project is at a very early stage. Read [PLAN.md](PLAN.md) first, which also contains rules for
+AI agents and contributors. Issues and suggestions are welcome.
