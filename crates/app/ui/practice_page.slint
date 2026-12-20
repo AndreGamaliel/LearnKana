@@ -1,6 +1,6 @@
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PillButton, Card, AccentSlider } from "widgets.slint";
+import { PillButton, Card, AccentSlider, PenSafeScroll } from "widgets.slint";
 
 component OptionButton inherits Rectangle {
     in property <string> text;
@@ -72,7 +72,6 @@ export component PracticePage inherits Rectangle {
         height: root.height;
         padding: 24px;
         spacing: 16px;
-        alignment: start;
 
         VerticalLayout {
             spacing: 2px;
@@ -90,7 +89,8 @@ export component PracticePage inherits Rectangle {
         }
 
         // ---- Setup ----
-        if root.state == 0: ScrollView {
+        if root.state == 0: PenSafeScroll {
+            vertical-stretch: 1;
             VerticalLayout {
                 spacing: 16px;
                 alignment: start;
@@ -246,7 +246,9 @@ export component PracticePage inherits Rectangle {
 
         // ---- Question ----
         if root.state == 1: VerticalLayout {
+            vertical-stretch: 1;
             spacing: 16px;
+            alignment: start;
 
             HorizontalLayout {
                 Text {
@@ -339,38 +341,42 @@ export component PracticePage inherits Rectangle {
         }
 
         // ---- Result ----
-        if root.state == 2: Card {
-            VerticalLayout {
-                padding: 28px;
-                spacing: 14px;
-                alignment: center;
-                Text {
-                    text: "Session complete";
-                    color: Theme.muted;
-                    font-size: Theme.fs(15px);
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: root.result-text;
-                    color: Theme.accent;
-                    font-size: Theme.fs(56px);
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                if root.result-note != "": Text {
-                    text: root.result-note;
-                    color: Theme.text;
-                    font-size: Theme.fs(14px);
-                    horizontal-alignment: center;
-                    wrap: word-wrap;
-                }
-                HorizontalLayout {
+        if root.state == 2: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: start;
+            Card {
+                VerticalLayout {
+                    padding: 28px;
+                    spacing: 14px;
                     alignment: center;
-                    PillButton {
-                        text: "Done";
-                        primary: true;
-                        clicked => {
-                            root.quit();
+                    Text {
+                        text: "Session complete";
+                        color: Theme.muted;
+                        font-size: Theme.fs(15px);
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.result-text;
+                        color: Theme.accent;
+                        font-size: Theme.fs(56px);
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    if root.result-note != "": Text {
+                        text: root.result-note;
+                        color: Theme.text;
+                        font-size: Theme.fs(14px);
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        PillButton {
+                            text: "Done";
+                            primary: true;
+                            clicked => {
+                                root.quit();
+                            }
                         }
                     }
                 }

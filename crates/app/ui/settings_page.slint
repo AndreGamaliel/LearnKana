@@ -1,6 +1,6 @@
 import { LineEdit, ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { AccentSlider, Toggle, PillButton, Card, Swatch } from "widgets.slint";
+import { AccentSlider, Toggle, PillButton, Card, Swatch, PenSafeScroll } from "widgets.slint";
 
 component SectionTitle inherits Text {
     color: Theme.text;
@@ -30,7 +30,7 @@ export component SettingsPage inherits Rectangle {
     callback export-backup();
     callback import-backup();
 
-    ScrollView {
+    PenSafeScroll {
         x: 0px;
         y: 0px;
         width: root.width;

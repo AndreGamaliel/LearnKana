@@ -1,6 +1,6 @@
-import { ScrollView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { Card } from "widgets.slint";
+import { Card, PillButton } from "widgets.slint";
 
 export struct KanjiItem {
     literal: string,
@@ -13,6 +13,8 @@ export struct KanjiItem {
 
 export component KanjiPage inherits Rectangle {
     in property <[KanjiItem]> items;
+    callback ask-ai(string);
+    callback practice-write(string);
 
     VerticalLayout {
         x: 0px;
@@ -38,12 +40,11 @@ export component KanjiPage inherits Rectangle {
             }
         }
 
-        ScrollView {
-            VerticalLayout {
-                spacing: 10px;
-                alignment: start;
-
-                for k in root.items: Card {
+        ListView {
+            for k in root.items: VerticalLayout {
+                padding-bottom: 10px;
+                padding-right: 10px;
+                Card {
                     HorizontalLayout {
                         padding: 16px;
                         spacing: 18px;
@@ -96,6 +97,19 @@ export component KanjiPage inherits Rectangle {
                                 text: k.meta;
                                 color: Theme.muted;
                                 font-size: Theme.fs(11px);
+                            }
+                        }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            PillButton {
+                                text: "Write";
+                                clicked => { root.practice-write(k.literal); }
+                            }
+                            PillButton {
+                                text: "Ask AI";
+                                clicked => { root.ask-ai(k.literal + " (" + k.meanings + ")"); }
                             }
                         }
                     }

@@ -16,17 +16,10 @@ export component GrammarPage inherits Rectangle {
     in property <string> kana-preview;
     in property <[GrammarIssueItem]> issues;
 
-    // Local AI (GGUF) import & output
-    in-out property <string> ai-model-path;
-    in-out property <string> ai-runner-path;
-    in property <string> ai-status;
-    in property <bool> ai-busy: false;
-    in property <string> ai-reply;
+    in property <bool> ai-ready: false;
 
     callback check-grammar(string);
-    callback save-ai-config(string, string);
-    // 0 = Explain, 1 = Why is this wrong, 2 = Make polite
-    callback ask-ai(int, string);
+    callback open-local-ai();
 
     ScrollView {
         x: 0px;
@@ -42,13 +35,13 @@ export component GrammarPage inherits Rectangle {
             VerticalLayout {
                 spacing: 2px;
                 Text {
-                    text: "Grammar & Local AI";
+                    text: "Grammar";
                     color: Theme.text;
                     font-size: Theme.fs(24px);
                     font-weight: 600;
                 }
                 Text {
-                    text: "Offline rule checker for beginner mistakes, plus an optional local GGUF AI tutor.";
+                    text: "Instant offline rule checker for common beginner particle and politeness mistakes.";
                     color: Theme.muted;
                     font-size: Theme.fs(13px);
                 }
@@ -164,111 +157,33 @@ export component GrammarPage inherits Rectangle {
                 }
             }
 
-            // Local AI (GGUF) import & actions
+            // Shortcut to dedicated Local AI Tutor page
             Card {
-                VerticalLayout {
+                HorizontalLayout {
                     padding: 20px;
-                    spacing: 12px;
-
-                    Text {
-                        text: "Local AI Tutor (Optional · Offline GGUF)";
-                        color: Theme.text;
-                        font-size: Theme.fs(16px);
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: "Import your own .gguf model (e.g. Qwen2.5-7B Q4_K_M ~4.7 GB for your RX 5700 XT) and llama-cli from llama.cpp Vulkan releases. Models are never bundled — see PC_SETUP.md for links.";
-                        color: Theme.muted;
-                        font-size: Theme.fs(13px);
-                        wrap: word-wrap;
-                    }
-
+                    spacing: 16px;
                     VerticalLayout {
-                        spacing: 6px;
+                        spacing: 4px;
                         Text {
-                            text: "GGUF model file path";
-                            color: Theme.muted;
-                            font-size: Theme.fs(12px);
+                            text: "Need a deeper explanation?";
+                            color: Theme.text;
+                            font-size: Theme.fs(15px);
+                            font-weight: 600;
                         }
-                        LineEdit {
-                            text <=> root.ai-model-path;
-                            placeholder-text: "e.g. C:\\Models\\qwen2.5-7b-instruct-q4_k_m.gguf";
+                        Text {
+                            text: root.ai-ready ? "Send this sentence to your local offline GGUF AI tutor." : "Set up your own offline .gguf model in the Local AI tab for explanations and polite rewrites.";
+                            color: Theme.muted;
+                            font-size: Theme.fs(13px);
+                            wrap: word-wrap;
                         }
                     }
-
                     VerticalLayout {
-                        spacing: 6px;
-                        Text {
-                            text: "llama-cli executable path (leave blank if llama-cli is in PATH)";
-                            color: Theme.muted;
-                            font-size: Theme.fs(12px);
-                        }
-                        LineEdit {
-                            text <=> root.ai-runner-path;
-                            placeholder-text: "e.g. C:\\Tools\\llama-cpp\\llama-cli.exe";
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
+                        alignment: center;
                         PillButton {
-                            text: "Validate & Save model";
+                            text: "Open Local AI →";
+                            primary: root.ai-ready;
                             clicked => {
-                                root.save-ai-config(root.ai-model-path, root.ai-runner-path);
-                            }
-                        }
-                    }
-
-                    if root.ai-status != "": Text {
-                        text: root.ai-status;
-                        color: Theme.accent;
-                        font-size: Theme.fs(13px);
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        PillButton {
-                            text: root.ai-busy ? "Thinking..." : "Explain sentence";
-                            primary: true;
-                            clicked => {
-                                if (!root.ai-busy) {
-                                    root.ask-ai(0, root.sentence);
-                                }
-                            }
-                        }
-                        PillButton {
-                            text: "Why is this wrong?";
-                            clicked => {
-                                if (!root.ai-busy) {
-                                    root.ask-ai(1, root.sentence);
-                                }
-                            }
-                        }
-                        PillButton {
-                            text: "Make polite (work)";
-                            clicked => {
-                                if (!root.ai-busy) {
-                                    root.ask-ai(2, root.sentence);
-                                }
-                            }
-                        }
-                    }
-
-                    if root.ai-reply != "": Rectangle {
-                        border-radius: 10px;
-                        background: Theme.bg;
-                        border-width: 1px;
-                        border-color: Theme.border;
-                        VerticalLayout {
-                            padding: 14px;
-                            Text {
-                                text: root.ai-reply;
-                                color: Theme.text;
-                                font-size: Theme.fs(14px);
-                                wrap: word-wrap;
+                                root.open-local-ai();
                             }
                         }
                     }

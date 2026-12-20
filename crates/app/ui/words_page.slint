@@ -1,4 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
+import { ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { PillButton, Toggle, Card } from "widgets.slint";
 
@@ -15,6 +15,9 @@ export component WordCard inherits Card {
     in property <WordItem> item;
     in property <bool> show-reading: true;
     in property <bool> show-romaji: true;
+    callback ask-ai(string);
+    callback practice-write(string);
+    callback speak(string);
 
     HorizontalLayout {
         padding: 16px;
@@ -57,6 +60,36 @@ export component WordCard inherits Card {
                 font-size: Theme.fs(12px);
             }
         }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            VerticalLayout {
+                alignment: center;
+                PillButton {
+                    text: "Listen";
+                    clicked => {
+                        root.speak(root.item.jp != "" ? root.item.jp : root.item.reading);
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 6px;
+                PillButton {
+                    text: "Write";
+                    clicked => {
+                        root.practice-write(root.item.jp);
+                    }
+                }
+                PillButton {
+                    text: "Ask AI";
+                    clicked => {
+                        root.ask-ai(root.item.jp + " (" + root.item.meaning + ")");
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -70,6 +103,9 @@ export component WordsPage inherits Rectangle {
 
     callback topic-selected(string);
     callback settings-changed();
+    callback ask-ai(string);
+    callback practice-write(string);
+    callback speak(string);
 
     VerticalLayout {
         x: 0px;
@@ -135,14 +171,17 @@ export component WordsPage inherits Rectangle {
             }
         }
 
-        ScrollView {
-            VerticalLayout {
-                spacing: 10px;
-                alignment: start;
-                for w in root.words: WordCard {
+        ListView {
+            for w in root.words: VerticalLayout {
+                padding-bottom: 10px;
+                padding-right: 10px;
+                WordCard {
                     item: w;
                     show-reading: root.show-reading;
                     show-romaji: root.show-romaji;
+                    ask-ai(q) => { root.ask-ai(q); }
+                    practice-write(t) => { root.practice-write(t); }
+                    speak(t) => { root.speak(t); }
                 }
             }
         }

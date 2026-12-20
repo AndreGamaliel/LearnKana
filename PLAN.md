@@ -1,7 +1,7 @@
 # LearnKana — Project Plan
 
 > Handoff document for any AI agent or contributor. Read this fully before writing code.
-> Status: **PLANNING ONLY. No code has been written yet.** Update the "Progress" section as work lands.
+> Status: **MVP + Windows LTSC release built and verified (61/61 tests, clippy clean).** See "Progress" below.
 
 ## 1. Goal
 
@@ -173,16 +173,13 @@ Requirement: **100% free, natural, female voice, offline, redistributable**.
 
 Work in small phases. Each phase should end in a working build and a short note in "Progress".
 
-- [~] **Phase 0, Spike (code done, needs Windows/XP-Pen verification):** Cargo workspace, Slint window (light theme, sage-teal accent), pen canvas
-      with brush size + stabilizer sliders, undo/clear. Verify smoothness with the XP-Pen on Windows.
-- [~] **Phase 1, Data pipeline (code ready, awaiting downloads on PC):** `tools/data-builder` crate parses JMdict, KANJIDIC2, and Tatoeba into `dictionary.db` (tested on offline fixtures; see `PC_SETUP.md`). Audio generation still pending voice choice.
-- [x] **Phase 2, App shell:** sidebar navigation, theming (light/dark/accent), settings, accessibility,
-      `progress.db`, backup/export/import (JSON export/import buttons in Settings), in-app Credits.
-- [~] **Phase 3, Kana stage (done: kana tables, chart page, Practice quiz with choice/typed answers, SRS review-due mode, Home daily summary, row unlock gating, editable `content/lessons.toml` Lessons page; TODO: female offline audio clips):** charts, audio, lessons from `content/`, SRS, quizzes with gates,
-      romaji-to-kana typing.
-- [x] **Phase 4, Writing check:** lenient readability checker (`checker.rs` using `fontdue` + normalized Chamfer distance, ignores stroke order/count) + target kana selector, optional ghost guide, and friendly feedback UI + sample-stroke tests.
-- [~] **Phase 5, Words, sentences, dictionary (done: SQLite + FTS5 schema & query logic, starter TOML packs, Words/Sentences/Dictionary UI, romaji/reading toggles; TODO: populate full JMdict/Tatoeba via `tools/data-builder` on PC).**
-- [x] **Phase 6, Grammar rules + local AI import menu:** offline beginner grammar rule checker (`grammar.rs` with romaji normalization), Grammar page, and built-in GGUF + `llama-cli` Vulkan import menu (`ai.rs`).
+- [x] **Phase 0, Spike:** Cargo workspace, Slint window (`renderer-femtovg-wgpu`, light/dark theme, sage-teal accent), pen canvas with brush size + scaled lazy-brush stabilizer sliders, undo/clear, cropped active-stroke overlay, and pen-safe scrolling verified on Windows 10 LTSC + XP-Pen.
+- [~] **Phase 1, Data pipeline (code ready, awaiting JMdict/Tatoeba downloads on PC):** `tools/data-builder` crate parses JMdict, KANJIDIC2, and Tatoeba into `dictionary.db` (tested on offline fixtures; see `PC_SETUP.md`). Offline TTS solved natively via `Libra-TTS` (Apache-2.0) + `Kokoro-82M` fallback + persistent disk cache.
+- [x] **Phase 2, App shell:** 12-page sidebar navigation, theming (light/dark/accent), settings, accessibility, `progress.db`, backup/export/import (JSON export/import buttons in Settings), in-app Credits, `windows_subsystem = "windows"` release binary.
+- [x] **Phase 3, Kana stage:** kana tables, chart page, Practice quiz with choice/typed answers, SRS review-due mode, Home daily summary, row unlock gating, editable `content/lessons.toml` Lessons page, and native offline voice playback (`Libra-TTS` Japanese · Maya default + 16 languages + `Kokoro-82M` fallback via `rodio`).
+- [x] **Phase 4, Writing check:** lenient readability checker (`checker.rs` via `fontdue` + Chamfer) upgraded with native `LT8/japanese-handwriting-onnx` (3,082 Kana + Kanji classes) + 3-mode Write workspace (`Single Char`, `Word / Sentence`, `All-Kana Sheet`) + optional Qwen AI handwriting review.
+- [~] **Phase 5, Words, sentences, dictionary (done: SQLite + FTS5 schema & query logic, starter TOML packs, virtualized `ListView` Words/Sentences/Dictionary UI, debounced search, `Listen`/`Write`/`Ask AI` actions; TODO: populate full JMdict/Tatoeba via `tools/data-builder` on PC).**
+- [x] **Phase 6, Grammar rules + Local AI workspace:** offline beginner grammar rule checker (`grammar.rs` with romaji normalization), Grammar page, dedicated **Local AI** tab (`ai_page.slint`), Vulkan GPU `llama-cli.exe` runner (`ai.rs`), and 1-click folder scanner (`C:\Models` & `C:\Tools\llama-cpp`).
 - [~] **Phase 7, Kanji (starter N5 Kanji page done from `content/starter_kanji.toml`; TODO: KanjiVG stroke-by-stroke animations & full KANJIDIC2 lookup once built on PC).**
 - [~] **Phase 8, Work/study scenario lessons, stats, Windows installer (MSI/NSIS), GitHub Actions CI (`PC_SETUP.md` + `THIRD_PARTY_LICENSES.md` + Stage 4 workplace starter lesson added; TODO: Windows CI & installer).**
 
@@ -199,12 +196,10 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 
 ## 12. Open Items
 
-- Choose and verify the TTS voice (Kokoro vs VOICEVOX) and license.
-- Decide installer tech (MSI via WiX vs NSIS) and CI setup.
-- Pick the exact font for large kana.
-- Decide the Windows build route: build on the Windows PC (needs Rust + MSVC Build Tools) or CI.
-- Windows PC build prerequisites to install: Rust (rustup, `stable-x86_64-pc-windows-msvc`), Visual Studio
-  Build Tools (C++ workload, Windows 10/11 SDK), Git, CMake (for llama.cpp), Vulkan SDK (for llama.cpp GPU).
+- **Local AI latency optimization (planned next):** Replace per-request `llama-cli.exe` cold starts with a persistent loopback-only `llama-server.exe` daemon (`127.0.0.1`), SSE live token streaming into UI, `--cache-reuse` / Vulkan flag tuning, and local response caching (see `NEXT.md`).
+- **TTS pre-warming:** Optional background pre-cache of the 92 basic kana clips into `%APPDATA%\LearnKana\tts_cache`.
+- Decide installer tech (MSI via WiX vs NSIS) and GitHub Actions CI (`windows-latest` + `ubuntu-latest`).
+- Full JMdict / KANJIDIC2 / Tatoeba DB build on PC + KanjiVG stroke animations on the Kanji page.
 
 ## Progress
 
@@ -218,3 +213,4 @@ MVP = Phases 0-6 minus kanji. Do not start kanji before the MVP works.
 | 2026-12-19 | Phase 4 done: lenient handwriting readability checker (`fontdue` + normalized Chamfer distance), Write page target selector + ghost trace guide + feedback panel. 34 tests pass, clippy clean. |
 | 2026-12-19 | Phase 5 (logic + UI + starter data): SQLite FTS5 `dictionary.rs` (auto-reads `dictionary.db` or falls back to `content/starter_*.toml`), Words/Sentences/Dictionary pages, romaji/reading toggles, `wana_kana` search. 39 tests pass, clippy clean. |
 | 2026-12-19 | Phase 6 + Phase 1 builder + Lessons + Kanji + Docs: `grammar.rs` rule checker, `ai.rs` GGUF/`llama-cli` import menu, `lessons.rs` (`content/lessons.toml`), `kanji.rs` (`content/starter_kanji.toml`), `tools/data-builder` CLI, `PC_SETUP.md`, `THIRD_PARTY_LICENSES.md`, in-app Credits. |
+| 2026-12-20 | Windows 10 LTSC release build & major upgrades: Slint WGPU GPU renderer, fixed double-click `FocusScope` Z-order & Practice collapse, virtualized `ListView`s, 3-mode Write workspace (`Single Char`, `Word / Sentence`, `All-Kana Sheet`) with `LT8/japanese-handwriting-onnx` + Qwen Vulkan pipeline, pen-safe `PenSafeScroll` (fixes XP-Pen scrolling on All-Kana Sheet), cropped active-stroke overlay + mode-scaled stabilizer rope for low-latency pen drawing, native `Libra-TTS` (16 langs / Japanese Maya default) with chunked streaming + persistent disk PCM cache + `Kokoro-82M` fallback, and 1-click Local AI folder scanner (`C:\Models` & `C:\Tools\llama-cpp`). 61/61 tests pass, clippy clean (`-D warnings`). |

@@ -1,37 +1,326 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 slint::include_modules!();
 
 use learnkana_core::{
     ai::{self, AiTask},
     canvas::Canvas,
-    checker::{HandwritingChecker, Verdict},
+    checker::{self, CharGrade, HandwritingChecker, SheetCellSpec, Verdict},
     dictionary::{Dictionary, SentenceEntry, WordEntry},
     grammar::{self, Severity},
     kana::{self, Kana, Script},
-    kanji, lessons,
+    kanji, lessons, libra_tts,
+    onnx_ocr::{self, OnnxRecognizer},
     progress::Progress,
     session::{Session, SessionKind},
     settings::{parse_hex, to_hex, Settings, ThemeMode},
+    tts::{self, TtsEngine},
 };
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer,
+    TimerMode, VecModel,
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    num::NonZero,
     path::PathBuf,
     rc::Rc,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    sync::mpsc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Fixed canvas resolution (square). The UI scales it to the available space.
+enum TtsCmd {
+    Load(Option<PathBuf>),
+    Speak {
+        text: String,
+        voice: String,
+        lang: String,
+    },
+}
+
+fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
+    let (tx, rx) = mpsc::channel::<TtsCmd>();
+    std::thread::spawn(move || {
+        let mut engine: Option<TtsEngine> = None;
+        let mut cache: HashMap<(String, String, String, String), Vec<f32>> = HashMap::new();
+        let cache_dir = tts::default_cache_dir();
+        let mut sink_handle: Option<rodio::MixerDeviceSink> = None;
+        let mut player: Option<rodio::Player> = None;
+
+        let set_speaking = |ui_w: &slint::Weak<MainWindow>, speaking: bool| {
+            let ui_w = ui_w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_w.upgrade() {
+                    ui.set_tts_speaking(speaking);
+                }
+            });
+        };
+
+        while let Ok(mut cmd) = rx.recv() {
+            // Coalesce queued Speak requests so rapid clicks play only the latest utterance,
+            // while still honoring any interleaved Load requests immediately.
+            while let Ok(next) = rx.try_recv() {
+                match (&cmd, &next) {
+                    (TtsCmd::Load(path_opt), _) => {
+                        cache.clear();
+                        engine = path_opt.as_ref().and_then(|p| match TtsEngine::load(p) {
+                            Ok(e) => Some(e),
+                            Err(err) => {
+                                eprintln!("TTS load error: {err}");
+                                None
+                            }
+                        });
+                        cmd = next;
+                    }
+                    (TtsCmd::Speak { .. }, TtsCmd::Speak { .. }) => {
+                        cmd = next;
+                    }
+                    (TtsCmd::Speak { .. }, TtsCmd::Load(_)) => {
+                        cmd = next;
+                    }
+                }
+            }
+
+            match cmd {
+                TtsCmd::Load(path_opt) => {
+                    cache.clear();
+                    engine = path_opt.and_then(|p| match TtsEngine::load(&p) {
+                        Ok(e) => Some(e),
+                        Err(err) => {
+                            eprintln!("TTS load error: {err}");
+                            None
+                        }
+                    });
+                }
+                TtsCmd::Speak { text, voice, lang } => {
+                    let Some(tts) = engine.as_mut() else {
+                        continue;
+                    };
+                    if sink_handle.is_none() {
+                        if let Ok(handle) = rodio::DeviceSinkBuilder::open_default_sink() {
+                            let p = rodio::Player::connect_new(handle.mixer());
+                            player = Some(p);
+                            sink_handle = Some(handle);
+                        }
+                    }
+
+                    let engine_tag = tts.engine_tag();
+                    let key = (
+                        engine_tag.to_string(),
+                        lang.clone(),
+                        voice.clone(),
+                        text.clone(),
+                    );
+                    let cached_pcm = if let Some(cached) = cache.get(&key) {
+                        Some(cached.clone())
+                    } else if let Some(dir) = &cache_dir {
+                        tts::load_cached_pcm(dir, engine_tag, &lang, &voice, &text).inspect(|pcm| {
+                            if cache.len() >= 128 {
+                                cache.clear();
+                            }
+                            cache.insert(key.clone(), pcm.clone());
+                        })
+                    } else {
+                        None
+                    };
+
+                    if let Some(samples) = cached_pcm {
+                        if let Some(p) = &player {
+                            p.clear();
+                            let buf = rodio::buffer::SamplesBuffer::new(
+                                NonZero::new(1).unwrap(),
+                                NonZero::new(tts::SAMPLE_RATE).unwrap(),
+                                samples,
+                            );
+                            p.append(buf);
+                            p.play();
+                        }
+                        continue;
+                    }
+
+                    set_speaking(&ui_weak, true);
+                    if let Some(p) = &player {
+                        p.clear();
+                    }
+                    let player_ref = player.as_ref();
+                    let result = tts.synthesize_streaming(&text, &voice, &lang, |chunk| {
+                        if chunk.is_empty() {
+                            return;
+                        }
+                        if let Some(p) = player_ref {
+                            let buf = rodio::buffer::SamplesBuffer::new(
+                                NonZero::new(1).unwrap(),
+                                NonZero::new(tts::SAMPLE_RATE).unwrap(),
+                                chunk.to_vec(),
+                            );
+                            p.append(buf);
+                            p.play();
+                        }
+                    });
+                    set_speaking(&ui_weak, false);
+
+                    match result {
+                        Ok(full_pcm) => {
+                            if let Some(dir) = &cache_dir {
+                                tts::save_cached_pcm(
+                                    dir,
+                                    engine_tag,
+                                    &lang,
+                                    &voice,
+                                    &text,
+                                    &full_pcm,
+                                );
+                            }
+                            if cache.len() >= 128 {
+                                cache.clear();
+                            }
+                            cache.insert(key, full_pcm);
+                        }
+                        Err(e) => {
+                            eprintln!("TTS error: {e}");
+                        }
+                    }
+                }
+            }
+        }
+    });
+    tx
+}
+
+/// Fixed canvas resolution for Single Char mode.
 const CANVAS_SIZE: u32 = 800;
+/// Wide canvas resolution for Word / Sentence mode.
+const WORD_CANVAS_W: u32 = 1200;
+const WORD_CANVAS_H: u32 = 360;
+/// All-Kana Sheet grid dimensions (5 columns x 100px per cell).
+const SHEET_COLS: usize = 5;
+const SHEET_CELL_PX: u32 = 100;
 
 /// Bundled Japanese font used by the handwriting checker.
 const FONT_BYTES: &[u8] = include_bytes!("../ui/fonts/MPLUSRounded1c-Regular.ttf");
 
 fn to_image(canvas: &Canvas) -> Image {
-    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(canvas.size(), canvas.size());
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(canvas.width(), canvas.height());
     buf.make_mut_bytes().copy_from_slice(canvas.rgba());
     Image::from_rgba8_premultiplied(buf)
+}
+
+fn verdict_code(v: Verdict) -> i32 {
+    match v {
+        Verdict::Empty => 0,
+        Verdict::Pass => 1,
+        Verdict::Close => 2,
+        Verdict::Wrong => 3,
+    }
+}
+
+fn word_slots_model(text: &str) -> ModelRc<SharedString> {
+    let items: Vec<SharedString> = checker::target_chars(text)
+        .into_iter()
+        .map(|c| c.to_string().into())
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+/// Build the 5-column All-Kana Sheet specs & UI rows.
+/// `filter`: 0 = Hiragana (46), 1 = Katakana (46), 2 = Both (92).
+fn build_sheet(
+    filter: i32,
+    grades: Option<&[CharGrade]>,
+) -> (Vec<SheetCellSpec>, ModelRc<SheetRowItem>, usize) {
+    let scripts: &[(&str, Script)] = match filter {
+        0 => &[("Hira", Script::Hiragana)],
+        1 => &[("Kata", Script::Katakana)],
+        _ => &[("Hira", Script::Hiragana), ("Kata", Script::Katakana)],
+    };
+    let basic_groups = &kana::groups()[..10.min(kana::groups().len())];
+    let mut specs = Vec::new();
+    let mut ui_rows = Vec::new();
+    let mut flat_idx = 0usize;
+
+    for &(prefix, script) in scripts {
+        for g in basic_groups {
+            let mut row_cells = Vec::with_capacity(SHEET_COLS);
+            for col in 0..SHEET_COLS {
+                if let Some(k) = g.kana.get(col) {
+                    let glyph = k.glyph(script).to_string();
+                    let romaji = k.romaji.to_string();
+                    let (verdict, score) = grades
+                        .and_then(|gs| gs.get(flat_idx))
+                        .map(|gr| (verdict_code(gr.verdict), gr.score as i32))
+                        .unwrap_or((0, 0));
+                    specs.push(SheetCellSpec {
+                        glyph: glyph.clone(),
+                        romaji: romaji.clone(),
+                        script,
+                    });
+                    row_cells.push(SheetCellItem {
+                        glyph: glyph.into(),
+                        romaji: romaji.into(),
+                        verdict,
+                        score,
+                    });
+                } else {
+                    specs.push(SheetCellSpec {
+                        glyph: String::new(),
+                        romaji: String::new(),
+                        script,
+                    });
+                    row_cells.push(SheetCellItem {
+                        glyph: "".into(),
+                        romaji: "".into(),
+                        verdict: 0,
+                        score: 0,
+                    });
+                }
+                flat_idx += 1;
+            }
+            ui_rows.push(SheetRowItem {
+                label: format!("{prefix} · {}", g.name).into(),
+                cells: ModelRc::new(VecModel::from(row_cells)),
+            });
+        }
+    }
+    let row_count = ui_rows.len();
+    (specs, ModelRc::new(VecModel::from(ui_rows)), row_count)
+}
+
+fn brush_for_mode(base: f32, mode: i32) -> f32 {
+    match mode {
+        1 => (base * 0.65).max(3.0),
+        2 => (base * 0.36).max(2.5),
+        _ => base,
+    }
+}
+
+fn rope_for_mode(mode: i32) -> f32 {
+    match mode {
+        1 => 42.0,
+        2 => 16.0,
+        _ => 90.0,
+    }
+}
+
+fn upload_active_overlay(ui: &MainWindow, canvas: &Canvas) {
+    if let Some((rx, ry, rw, rh, bytes)) = canvas.active_crop_rgba() {
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(rw, rh);
+        buf.make_mut_bytes().copy_from_slice(&bytes);
+        let cw = canvas.width().max(1) as f32;
+        let ch = canvas.height().max(1) as f32;
+        ui.set_active_x(rx as f32 / cw);
+        ui.set_active_y(ry as f32 / ch);
+        ui.set_active_w(rw as f32 / cw);
+        ui.set_active_h(rh as f32 / ch);
+        ui.set_active_image(Image::from_rgba8_premultiplied(buf));
+    } else {
+        clear_active_overlay(ui);
+    }
+}
+
+fn clear_active_overlay(ui: &MainWindow) {
+    ui.set_active_w(0.0);
+    ui.set_active_h(0.0);
 }
 
 /// Ink color for a theme style: bit 0 = dark, bit 1 = high contrast.
@@ -234,6 +523,17 @@ fn lessons_model() -> ModelRc<LessonItem> {
     ModelRc::new(VecModel::from(items))
 }
 
+fn model_items_model(options: &[ai::ModelOption]) -> ModelRc<ModelItem> {
+    let items: Vec<ModelItem> = options
+        .iter()
+        .map(|o| ModelItem {
+            label: o.label.clone().into(),
+            path: o.path.clone().into(),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
 fn kanji_model() -> ModelRc<KanjiItem> {
     let items: Vec<KanjiItem> = kanji::load_starter_kanji()
         .into_iter()
@@ -282,14 +582,104 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_show_guide(settings.show_guide);
     ui.set_show_reading(settings.show_reading);
     ui.set_show_romaji(settings.show_romaji);
+    let onnx_rec: Rc<RefCell<Option<OnnxRecognizer>>> = Rc::new(RefCell::new(None));
+    let tts_tx = Rc::new(spawn_tts_worker(ui.as_weak()));
+    let default_settings = Settings::default();
+    let initial_models_dir = if !settings.models_dir.trim().is_empty() {
+        settings.models_dir.clone()
+    } else {
+        default_settings.models_dir.clone()
+    };
+    let initial_llama_dir = if !settings.llama_dir.trim().is_empty() {
+        settings.llama_dir.clone()
+    } else {
+        default_settings.llama_dir.clone()
+    };
+    let initial_onnx_path = if !settings.ai_onnx_path.is_empty() {
+        settings.ai_onnx_path.clone()
+    } else {
+        onnx_ocr::auto_detect_onnx().unwrap_or_default()
+    };
+    let initial_tts_path = if !settings.tts_model_path.is_empty() {
+        settings.tts_model_path.clone()
+    } else {
+        tts::auto_detect_best_tts().unwrap_or_default()
+    };
+    let initial_voice = if settings.tts_voice.is_empty() {
+        "maya".to_string()
+    } else {
+        settings.tts_voice.clone()
+    };
+    let initial_lang = if settings.tts_lang.is_empty() {
+        "ja".to_string()
+    } else {
+        settings.tts_lang.clone()
+    };
+
+    ui.set_ai_models_dir(initial_models_dir.clone().into());
+    ui.set_ai_llama_dir(initial_llama_dir.clone().into());
     ui.set_ai_model_path(settings.ai_model_path.clone().into());
     ui.set_ai_runner_path(settings.ai_runner_path.clone().into());
+    ui.set_ai_mmproj_path(settings.ai_mmproj_path.clone().into());
+    ui.set_ai_onnx_path(initial_onnx_path.clone().into());
+    ui.set_tts_model_path(initial_tts_path.clone().into());
+    ui.set_tts_voice(initial_voice.into());
+    ui.set_tts_lang(initial_lang.into());
+
+    let mut startup_status_parts: Vec<String> = Vec::new();
+    if !initial_onnx_path.is_empty() {
+        match OnnxRecognizer::load(std::path::Path::new(&initial_onnx_path)) {
+            Ok(rec) => {
+                let classes = rec.class_count();
+                ui.set_ai_onnx_path(rec.model_path().display().to_string().into());
+                ui.set_ai_onnx_ready(true);
+                ui.set_write_ocr_badge(format!("OCR: ONNX ({classes} chars)").into());
+                startup_status_parts.push(format!("ONNX OCR ready ({classes} chars, CPU)."));
+                *onnx_rec.borrow_mut() = Some(rec);
+            }
+            Err(e) => {
+                startup_status_parts.push(format!("ONNX OCR: {e}"));
+            }
+        }
+    }
+    if !initial_tts_path.is_empty() {
+        match tts::validate_tts_path(std::path::Path::new(&initial_tts_path)) {
+            Ok((resolved, label)) => {
+                ui.set_tts_model_path(resolved.display().to_string().into());
+                ui.set_tts_ready(true);
+                let _ = tts_tx.send(TtsCmd::Load(Some(resolved)));
+                startup_status_parts.push(format!("{label} ready."));
+            }
+            Err(e) => {
+                startup_status_parts.push(format!("Voice TTS: {e}"));
+            }
+        }
+    }
     if !settings.ai_model_path.is_empty() {
-        let status = match ai::validate_gguf(std::path::Path::new(&settings.ai_model_path)) {
-            Ok(bytes) => format!("Model ready ({:.2} GB).", bytes as f64 / 1_073_741_824.0),
-            Err(e) => e,
-        };
-        ui.set_ai_status(status.into());
+        let (ready, vision_ready, status) =
+            match ai::validate_gguf(std::path::Path::new(&settings.ai_model_path)) {
+                Ok(bytes) => {
+                    let vision_ok = !settings.ai_mmproj_path.is_empty()
+                        && ai::validate_gguf(std::path::Path::new(&settings.ai_mmproj_path))
+                            .is_ok();
+                    let mode_tag = if vision_ok { "Vision + Text" } else { "Text" };
+                    (
+                        true,
+                        vision_ok,
+                        format!(
+                            "{mode_tag} model ready ({:.2} GB).",
+                            bytes as f64 / 1_073_741_824.0
+                        ),
+                    )
+                }
+                Err(e) => (false, false, e),
+            };
+        ui.set_ai_ready(ready);
+        ui.set_ai_vision_ready(vision_ready);
+        startup_status_parts.push(status);
+    }
+    if !startup_status_parts.is_empty() {
+        ui.set_ai_status(startup_status_parts.join("  ·  ").into());
     }
     ui.set_app_version(env!("CARGO_PKG_VERSION").into());
 
@@ -319,8 +709,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 show_romaji: ui.get_show_romaji(),
                 brush_size: ui.get_brush_size(),
                 stabilizer: ui.get_stabilizer(),
+                models_dir: ui.get_ai_models_dir().to_string(),
+                llama_dir: ui.get_ai_llama_dir().to_string(),
                 ai_model_path: ui.get_ai_model_path().to_string(),
                 ai_runner_path: ui.get_ai_runner_path().to_string(),
+                ai_mmproj_path: ui.get_ai_mmproj_path().to_string(),
+                ai_onnx_path: ui.get_ai_onnx_path().to_string(),
+                tts_model_path: ui.get_tts_model_path().to_string(),
+                tts_voice: ui.get_tts_voice().to_string(),
+                tts_lang: ui.get_tts_lang().to_string(),
             }
             .sanitized();
             if let Some(p) = &path {
@@ -372,26 +769,490 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_grammar_issues(ModelRc::new(VecModel::from(issues)));
         });
     }
-    {
-        let (ui_w, save) = (ui.as_weak(), save.clone());
-        ui.on_ai_save_config(move |model, runner| {
-            let ui = ui_w.unwrap();
-            let m = model.trim().to_string();
-            let r = runner.trim().to_string();
-            ui.set_ai_model_path(m.clone().into());
-            ui.set_ai_runner_path(r.into());
-            let status = if m.is_empty() {
-                "Cleared model path.".to_string()
-            } else {
-                match ai::validate_gguf(std::path::Path::new(&m)) {
-                    Ok(bytes) => {
-                        format!("Saved! Valid GGUF model ({:.2} GB).", bytes as f64 / 1_073_741_824.0)
+    let apply_ai_config: Rc<dyn Fn(String, String, String, String, String)> = {
+        let (ui_w, save, onnx_rec, tts_tx) = (
+            ui.as_weak(),
+            save.clone(),
+            onnx_rec.clone(),
+            tts_tx.clone(),
+        );
+        Rc::new(
+            move |model: String, runner: String, mmproj: String, onnx: String, tts_p: String| {
+                let Some(ui) = ui_w.upgrade() else { return };
+                let m = model.trim().to_string();
+                let r = runner.trim().to_string();
+                let v = mmproj.trim().to_string();
+                let o = onnx.trim().to_string();
+                let t = tts_p.trim().to_string();
+                ui.set_ai_model_path(m.clone().into());
+                ui.set_ai_runner_path(r.into());
+                ui.set_ai_mmproj_path(v.clone().into());
+                ui.set_ai_onnx_path(o.clone().into());
+                ui.set_tts_model_path(t.clone().into());
+
+                let mut parts: Vec<String> = Vec::new();
+                let (ready, vision_ready) = if m.is_empty() {
+                    (false, false)
+                } else {
+                    match ai::validate_gguf(std::path::Path::new(&m)) {
+                        Ok(bytes) => {
+                            let gb = bytes as f64 / 1_073_741_824.0;
+                            if v.is_empty() {
+                                parts.push(format!("GGUF ready ({gb:.2} GB)."));
+                                (true, false)
+                            } else {
+                                match ai::validate_gguf(std::path::Path::new(&v)) {
+                                    Ok(_) => {
+                                        parts.push(format!(
+                                            "Vision + Text GGUF ready ({gb:.2} GB)."
+                                        ));
+                                        (true, true)
+                                    }
+                                    Err(ve) => {
+                                        parts.push(format!(
+                                            "GGUF ready ({gb:.2} GB), mmproj: {ve}"
+                                        ));
+                                        (true, false)
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            parts.push(format!("GGUF: {e}"));
+                            (false, false)
+                        }
                     }
-                    Err(e) => format!("Saved path, but: {e}"),
+                };
+
+                let onnx_ready = if o.is_empty() {
+                    *onnx_rec.borrow_mut() = None;
+                    ui.set_write_ocr_badge("OCR: Built-in".into());
+                    false
+                } else {
+                    match OnnxRecognizer::load(std::path::Path::new(&o)) {
+                        Ok(rec) => {
+                            let classes = rec.class_count();
+                            ui.set_ai_onnx_path(rec.model_path().display().to_string().into());
+                            ui.set_write_ocr_badge(format!("OCR: ONNX ({classes} chars)").into());
+                            parts.push(format!("ONNX OCR ready ({classes} chars)."));
+                            *onnx_rec.borrow_mut() = Some(rec);
+                            true
+                        }
+                        Err(e) => {
+                            *onnx_rec.borrow_mut() = None;
+                            ui.set_write_ocr_badge("OCR: Built-in".into());
+                            parts.push(format!("ONNX: {e}"));
+                            false
+                        }
+                    }
+                };
+
+                let tts_ready = if t.is_empty() {
+                    let _ = tts_tx.send(TtsCmd::Load(None));
+                    false
+                } else {
+                    match tts::validate_tts_path(std::path::Path::new(&t)) {
+                        Ok((resolved, label)) => {
+                            ui.set_tts_model_path(resolved.display().to_string().into());
+                            let _ = tts_tx.send(TtsCmd::Load(Some(resolved)));
+                            parts.push(format!("{label} ready."));
+                            true
+                        }
+                        Err(e) => {
+                            let _ = tts_tx.send(TtsCmd::Load(None));
+                            parts.push(format!("Voice TTS: {e}"));
+                            false
+                        }
+                    }
+                };
+
+                if parts.is_empty() {
+                    parts.push("Saved (no models configured).".into());
                 }
-            };
-            ui.set_ai_status(status.into());
+                ui.set_ai_ready(ready);
+                ui.set_ai_vision_ready(vision_ready);
+                ui.set_ai_onnx_ready(onnx_ready);
+                ui.set_tts_ready(tts_ready);
+                ui.set_ai_status(parts.join("  ·  ").into());
+                save();
+            },
+        )
+    };
+    let run_folder_scan: Rc<dyn Fn(String, String, bool)> = {
+        let (ui_w, save) = (ui.as_weak(), save.clone());
+        Rc::new(move |models_dir: String, llama_dir: String, persist: bool| {
+            let Some(ui) = ui_w.upgrade() else { return };
+            let mdir = models_dir.trim().to_string();
+            let ldir = llama_dir.trim().to_string();
+            ui.set_ai_models_dir(mdir.clone().into());
+            ui.set_ai_llama_dir(ldir.clone().into());
+            let scanned = ai::scan_local_models(
+                std::path::Path::new(&mdir),
+                std::path::Path::new(&ldir),
+            );
+            let summary = format!(
+                "Found {} LLM · {} OCR · {} TTS · {} runner{}",
+                scanned.llms.len(),
+                scanned.ocr_models.len(),
+                scanned.tts_models.len(),
+                scanned.runners.len(),
+                if scanned.mmprojs.is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {} mmproj", scanned.mmprojs.len())
+                }
+            );
+            ui.set_ai_scanned_llms(model_items_model(&scanned.llms));
+            ui.set_ai_scanned_mmprojs(model_items_model(&scanned.mmprojs));
+            ui.set_ai_scanned_ocr(model_items_model(&scanned.ocr_models));
+            ui.set_ai_scanned_tts(model_items_model(&scanned.tts_models));
+            ui.set_ai_scanned_runners(model_items_model(&scanned.runners));
+            ui.set_ai_scan_summary(summary.into());
+            if persist {
+                save();
+            }
+        })
+    };
+    run_folder_scan(initial_models_dir, initial_llama_dir, false);
+    {
+        let scan = run_folder_scan.clone();
+        ui.on_ai_scan_folders(move |mdir, ldir| {
+            scan(mdir.to_string(), ldir.to_string(), true);
+        });
+    }
+    {
+        let (ui_w, scan) = (ui.as_weak(), run_folder_scan.clone());
+        ui.on_ai_browse_models_dir(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Select Local Models Folder (e.g. C:\\Models)")
+                .pick_folder()
+            {
+                let ui = ui_w.unwrap();
+                scan(
+                    path.display().to_string(),
+                    ui.get_ai_llama_dir().to_string(),
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, scan) = (ui.as_weak(), run_folder_scan.clone());
+        ui.on_ai_browse_llama_dir(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Select llama.cpp Folder (e.g. C:\\Tools\\llama-cpp)")
+                .pick_folder()
+            {
+                let ui = ui_w.unwrap();
+                scan(
+                    ui.get_ai_models_dir().to_string(),
+                    path.display().to_string(),
+                    true,
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_select_model(move |path| {
+            let ui = ui_w.unwrap();
+            apply(
+                path.to_string(),
+                ui.get_ai_runner_path().to_string(),
+                ui.get_ai_mmproj_path().to_string(),
+                ui.get_ai_onnx_path().to_string(),
+                ui.get_tts_model_path().to_string(),
+            );
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_select_runner(move |path| {
+            let ui = ui_w.unwrap();
+            apply(
+                ui.get_ai_model_path().to_string(),
+                path.to_string(),
+                ui.get_ai_mmproj_path().to_string(),
+                ui.get_ai_onnx_path().to_string(),
+                ui.get_tts_model_path().to_string(),
+            );
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_select_mmproj(move |path| {
+            let ui = ui_w.unwrap();
+            apply(
+                ui.get_ai_model_path().to_string(),
+                ui.get_ai_runner_path().to_string(),
+                path.to_string(),
+                ui.get_ai_onnx_path().to_string(),
+                ui.get_tts_model_path().to_string(),
+            );
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_select_ocr(move |path| {
+            let ui = ui_w.unwrap();
+            apply(
+                ui.get_ai_model_path().to_string(),
+                ui.get_ai_runner_path().to_string(),
+                ui.get_ai_mmproj_path().to_string(),
+                path.to_string(),
+                ui.get_tts_model_path().to_string(),
+            );
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_select_tts(move |path| {
+            let ui = ui_w.unwrap();
+            apply(
+                ui.get_ai_model_path().to_string(),
+                ui.get_ai_runner_path().to_string(),
+                ui.get_ai_mmproj_path().to_string(),
+                ui.get_ai_onnx_path().to_string(),
+                path.to_string(),
+            );
+        });
+    }
+
+    {
+        let apply = apply_ai_config.clone();
+        ui.on_ai_save_config(move |model, runner, mmproj, onnx, tts_p| {
+            apply(
+                model.to_string(),
+                runner.to_string(),
+                mmproj.to_string(),
+                onnx.to_string(),
+                tts_p.to_string(),
+            );
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_browse_model(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Select GGUF Model")
+                .add_filter("GGUF Models", &["gguf"])
+                .pick_file()
+            {
+                let ui = ui_w.unwrap();
+                apply(
+                    path.display().to_string(),
+                    ui.get_ai_runner_path().to_string(),
+                    ui.get_ai_mmproj_path().to_string(),
+                    ui.get_ai_onnx_path().to_string(),
+                    ui.get_tts_model_path().to_string(),
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_browse_runner(move || {
+            let mut dialog = rfd::FileDialog::new().set_title("Select llama-cli executable");
+            #[cfg(windows)]
+            {
+                dialog = dialog.add_filter("Executable", &["exe"]);
+            }
+            if let Some(path) = dialog.pick_file() {
+                let ui = ui_w.unwrap();
+                apply(
+                    ui.get_ai_model_path().to_string(),
+                    path.display().to_string(),
+                    ui.get_ai_mmproj_path().to_string(),
+                    ui.get_ai_onnx_path().to_string(),
+                    ui.get_tts_model_path().to_string(),
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_browse_mmproj(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Select Vision Projector (mmproj*.gguf)")
+                .add_filter("GGUF Models", &["gguf"])
+                .pick_file()
+            {
+                let ui = ui_w.unwrap();
+                apply(
+                    ui.get_ai_model_path().to_string(),
+                    ui.get_ai_runner_path().to_string(),
+                    path.display().to_string(),
+                    ui.get_ai_onnx_path().to_string(),
+                    ui.get_tts_model_path().to_string(),
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_browse_onnx(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Select Japanese Handwriting ONNX Model (model.fp16.onnx)")
+                .add_filter("ONNX Models", &["onnx"])
+                .pick_file()
+            {
+                let ui = ui_w.unwrap();
+                apply(
+                    ui.get_ai_model_path().to_string(),
+                    ui.get_ai_runner_path().to_string(),
+                    ui.get_ai_mmproj_path().to_string(),
+                    path.display().to_string(),
+                    ui.get_tts_model_path().to_string(),
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
+        ui.on_ai_browse_tts(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Select Libra-TTS Folder (e.g. C:\\Models\\libra-tts)")
+                .pick_folder()
+            {
+                let ui = ui_w.unwrap();
+                apply(
+                    ui.get_ai_model_path().to_string(),
+                    ui.get_ai_runner_path().to_string(),
+                    ui.get_ai_mmproj_path().to_string(),
+                    ui.get_ai_onnx_path().to_string(),
+                    path.display().to_string(),
+                );
+            }
+        });
+    }
+    {
+        let (ui_w, tts_tx, save) = (ui.as_weak(), tts_tx.clone(), save.clone());
+        ui.on_tts_select_voice(move |voice| {
+            let ui = ui_w.unwrap();
+            ui.set_tts_voice(voice.clone());
             save();
+            let lang = ui.get_tts_lang().to_string();
+            let _ = tts_tx.send(TtsCmd::Speak {
+                text: libra_tts::sample_greeting(&lang).to_string(),
+                voice: voice.to_string(),
+                lang,
+            });
+        });
+    }
+    {
+        let (ui_w, tts_tx, save) = (ui.as_weak(), tts_tx.clone(), save.clone());
+        ui.on_tts_select_lang(move |lang| {
+            let ui = ui_w.unwrap();
+            ui.set_tts_lang(lang.clone());
+            save();
+            let voice = ui.get_tts_voice().to_string();
+            let _ = tts_tx.send(TtsCmd::Speak {
+                text: libra_tts::sample_greeting(&lang).to_string(),
+                voice,
+                lang: lang.to_string(),
+            });
+        });
+    }
+    {
+        let (ui_w, tts_tx) = (ui.as_weak(), tts_tx.clone());
+        ui.on_tts_test_voice(move || {
+            let ui = ui_w.unwrap();
+            let voice = ui.get_tts_voice().to_string();
+            let lang = ui.get_tts_lang().to_string();
+            let _ = tts_tx.send(TtsCmd::Speak {
+                text: libra_tts::sample_greeting(&lang).to_string(),
+                voice,
+                lang,
+            });
+        });
+    }
+    {
+        let (ui_w, tts_tx) = (ui.as_weak(), tts_tx.clone());
+        ui.on_speak_text(move |text| {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let ui = ui_w.unwrap();
+            let voice = ui.get_tts_voice().to_string();
+            let lang = ui.get_tts_lang().to_string();
+            let _ = tts_tx.send(TtsCmd::Speak {
+                text: trimmed.to_string(),
+                voice,
+                lang,
+            });
+        });
+    }
+    {
+        let (ui_w, apply, scan) = (
+            ui.as_weak(),
+            apply_ai_config.clone(),
+            run_folder_scan.clone(),
+        );
+        ui.on_ai_auto_detect(move || {
+            let ui = ui_w.unwrap();
+            let mdir = ui.get_ai_models_dir().to_string();
+            let ldir = ui.get_ai_llama_dir().to_string();
+            scan(mdir.clone(), ldir.clone(), false);
+            let scanned = ai::scan_local_models(
+                std::path::Path::new(mdir.trim()),
+                std::path::Path::new(ldir.trim()),
+            );
+            let (fallback_model, fallback_runner, fallback_mmproj) = ai::auto_detect_paths();
+            let detected_model = scanned
+                .llms
+                .first()
+                .map(|m| m.path.clone())
+                .or(fallback_model);
+            let detected_runner = scanned
+                .runners
+                .first()
+                .map(|m| m.path.clone())
+                .or(fallback_runner);
+            let detected_mmproj = scanned
+                .mmprojs
+                .first()
+                .map(|m| m.path.clone())
+                .or(fallback_mmproj);
+            let detected_onnx = scanned
+                .ocr_models
+                .first()
+                .map(|m| m.path.clone())
+                .or_else(onnx_ocr::auto_detect_onnx);
+            let detected_tts = scanned
+                .tts_models
+                .first()
+                .map(|m| m.path.clone())
+                .or_else(tts::auto_detect_best_tts);
+            let cur_model = ui.get_ai_model_path().to_string();
+            let cur_runner = ui.get_ai_runner_path().to_string();
+            let cur_mmproj = ui.get_ai_mmproj_path().to_string();
+            let cur_onnx = ui.get_ai_onnx_path().to_string();
+            let cur_tts = ui.get_tts_model_path().to_string();
+            let new_model = detected_model.clone().unwrap_or(cur_model);
+            let new_runner = detected_runner.clone().unwrap_or(cur_runner);
+            let new_mmproj = detected_mmproj.clone().unwrap_or(cur_mmproj);
+            let new_onnx = detected_onnx.clone().unwrap_or(cur_onnx);
+            let new_tts = detected_tts.clone().unwrap_or(cur_tts);
+            if detected_model.is_none()
+                && detected_runner.is_none()
+                && detected_mmproj.is_none()
+                && detected_onnx.is_none()
+                && detected_tts.is_none()
+            {
+                ui.set_ai_status(
+                    format!("Nothing found in {mdir} or {ldir}. Use Browse... or see PC_SETUP.md.")
+                        .into(),
+                );
+            } else {
+                apply(new_model, new_runner, new_mmproj, new_onnx, new_tts);
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_ai_clear_reply(move || {
+            ui_w.unwrap().set_ai_reply("".into());
         });
     }
     {
@@ -403,6 +1264,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let task = match task_idx {
                 1 => AiTask::FixMistakes,
                 2 => AiTask::MakePolite,
+                3 => AiTask::AskFree,
+                4 => AiTask::ExplainWord,
                 _ => AiTask::Explain,
             };
             ui.set_ai_busy(true);
@@ -475,11 +1338,25 @@ fn main() -> Result<(), slint::PlatformError> {
             ui_w.unwrap().set_sentence_items(sentences_model(list));
         });
     }
+    let dict_timer = Rc::new(Timer::default());
+    let dict_pending = Rc::new(RefCell::new(String::new()));
     {
-        let (ui_w, dictionary) = (ui.as_weak(), dictionary.clone());
+        let (ui_w, dictionary, dict_timer, dict_pending) = (
+            ui.as_weak(),
+            dictionary.clone(),
+            dict_timer.clone(),
+            dict_pending.clone(),
+        );
         ui.on_dict_search(move |query| {
-            let list = dictionary.search_words(&query, 80).unwrap_or_default();
-            ui_w.unwrap().set_dict_results(words_model(list));
+            *dict_pending.borrow_mut() = query.to_string();
+            let (ui_w, dictionary, dict_pending) =
+                (ui_w.clone(), dictionary.clone(), dict_pending.clone());
+            dict_timer.start(TimerMode::SingleShot, Duration::from_millis(100), move || {
+                let Some(ui) = ui_w.upgrade() else { return };
+                let q = dict_pending.borrow().clone();
+                let list = dictionary.search_words(&q, 80).unwrap_or_default();
+                ui.set_dict_results(words_model(list));
+            });
         });
     }
 
@@ -644,41 +1521,327 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    let s = CANVAS_SIZE as f32;
     let write_items = Rc::new(write_list());
     let write_idx = Rc::new(RefCell::new(0usize));
     let write_script = Rc::new(RefCell::new(Script::Hiragana));
+    let write_mode = Rc::new(Cell::new(0i32));
+    let write_words = Rc::new(dictionary.common_words(None, 200).unwrap_or_default());
+    let write_word_idx = Rc::new(Cell::new(0usize));
+    let write_sentences = Rc::new(dictionary.sentences(None, 100).unwrap_or_default());
+    let write_sentence_idx = Rc::new(Cell::new(0usize));
+    let sheet_filter = Rc::new(Cell::new(2i32));
+    let sheet_specs: Rc<RefCell<Vec<SheetCellSpec>>> = Rc::new(RefCell::new(Vec::new()));
+    let sheet_row_count = Rc::new(Cell::new(20usize));
+
     let checker = Rc::new(
         HandwritingChecker::from_font_bytes(FONT_BYTES).expect("valid bundled Japanese font"),
     );
     show_write_target(&ui, &write_items, 0, Script::Hiragana);
 
+    // Initialize Word/Sentence target and All-Kana Sheet grid
+    if let Some(w) = write_words.first() {
+        let jp = w.display_jp();
+        ui.set_write_word_target(jp.into());
+        ui.set_write_word_reading(w.reading.clone().into());
+        ui.set_write_word_meaning(w.meaning.clone().into());
+        ui.set_write_word_slots(word_slots_model(jp));
+    } else {
+        ui.set_write_word_slots(word_slots_model("こんにちは"));
+    }
     {
-        let (ui_w, canvas, started) = (ui.as_weak(), canvas.clone(), started.clone());
-        ui.on_pen_down(move |x, y| {
+        let (specs, rows_model, rc) = build_sheet(2, None);
+        *sheet_specs.borrow_mut() = specs;
+        sheet_row_count.set(rc);
+        ui.set_write_sheet_rows(rows_model);
+        ui.set_write_sheet_row_count(rc as i32);
+    }
+
+    let configure_canvas_for_mode: Rc<dyn Fn(i32)> = {
+        let (ui_w, canvas, write_mode, sheet_row_count) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_mode.clone(),
+            sheet_row_count.clone(),
+        );
+        Rc::new(move |mode: i32| {
+            let Some(ui) = ui_w.upgrade() else { return };
+            write_mode.set(mode);
+            clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
+            let mut c = canvas.borrow_mut();
+            match mode {
+                1 => c.resize(WORD_CANVAS_W, WORD_CANVAS_H),
+                2 => c.resize(
+                    SHEET_COLS as u32 * SHEET_CELL_PX,
+                    (sheet_row_count.get() as u32 * SHEET_CELL_PX).max(SHEET_CELL_PX),
+                ),
+                _ => c.resize(CANVAS_SIZE, CANVAS_SIZE),
+            }
+            ui.set_canvas_image(to_image(&c));
+        })
+    };
+
+    {
+        let cfg = configure_canvas_for_mode.clone();
+        ui.on_write_mode_changed(move |mode| {
+            cfg(mode);
+        });
+    }
+    {
+        let (ui_w, cfg) = (ui.as_weak(), configure_canvas_for_mode.clone());
+        ui.on_open_write_text(move |text| {
+            let ui = ui_w.unwrap();
+            let t = text.trim().to_string();
+            ui.set_write_word_target(t.clone().into());
+            ui.set_write_word_reading("".into());
+            ui.set_write_word_meaning("Practice writing this item, then click Check or AI Check.".into());
+            ui.set_write_word_slots(word_slots_model(&t));
+            ui.set_write_mode(1);
+            cfg(1);
+            ui.set_page(9);
+        });
+    }
+    {
+        let (ui_w, canvas, write_words, write_word_idx) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_words.clone(),
+            write_word_idx.clone(),
+        );
+        ui.on_write_word_prev(move || {
+            if write_words.is_empty() {
+                return;
+            }
+            let cur = write_word_idx.get();
+            let next = if cur == 0 { write_words.len() - 1 } else { cur - 1 };
+            write_word_idx.set(next);
+            let w = &write_words[next];
+            let jp = w.display_jp();
             let ui = ui_w.unwrap();
             clear_check_feedback(&ui);
-            *started.borrow_mut() = Instant::now();
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
+            ui.set_write_word_target(jp.into());
+            ui.set_write_word_reading(w.reading.clone().into());
+            ui.set_write_word_meaning(w.meaning.clone().into());
+            ui.set_write_word_slots(word_slots_model(jp));
             let mut c = canvas.borrow_mut();
-            c.begin(x * s, y * s, 0, ui.get_brush_size(), ui.get_stabilizer());
+            c.clear();
             ui.set_canvas_image(to_image(&c));
         });
     }
     {
-        let (ui_w, canvas, started) = (ui.as_weak(), canvas.clone(), started.clone());
-        ui.on_pen_move(move |x, y| {
-            let t = started.borrow().elapsed().as_millis() as u32;
+        let (ui_w, canvas, write_words, write_word_idx) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_words.clone(),
+            write_word_idx.clone(),
+        );
+        ui.on_write_word_next(move || {
+            if write_words.is_empty() {
+                return;
+            }
+            let next = (write_word_idx.get() + 1) % write_words.len();
+            write_word_idx.set(next);
+            let w = &write_words[next];
+            let jp = w.display_jp();
+            let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
+            ui.set_write_word_target(jp.into());
+            ui.set_write_word_reading(w.reading.clone().into());
+            ui.set_write_word_meaning(w.meaning.clone().into());
+            ui.set_write_word_slots(word_slots_model(jp));
             let mut c = canvas.borrow_mut();
-            c.extend(x * s, y * s, t);
-            ui_w.unwrap().set_canvas_image(to_image(&c));
+            c.clear();
+            ui.set_canvas_image(to_image(&c));
+        });
+    }
+    {
+        let (ui_w, canvas, write_sentences, write_sentence_idx) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_sentences.clone(),
+            write_sentence_idx.clone(),
+        );
+        ui.on_write_sentence_next(move || {
+            if write_sentences.is_empty() {
+                return;
+            }
+            let idx = write_sentence_idx.get() % write_sentences.len();
+            write_sentence_idx.set((idx + 1) % write_sentences.len());
+            let s = &write_sentences[idx];
+            let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
+            ui.set_write_word_target(s.japanese.clone().into());
+            ui.set_write_word_reading(s.reading.clone().into());
+            ui.set_write_word_meaning(s.english.clone().into());
+            ui.set_write_word_slots(word_slots_model(&s.japanese));
+            let mut c = canvas.borrow_mut();
+            c.clear();
+            ui.set_canvas_image(to_image(&c));
         });
     }
     {
         let (ui_w, canvas) = (ui.as_weak(), canvas.clone());
+        ui.on_write_word_freehand(move || {
+            let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
+            ui.set_write_word_target("".into());
+            ui.set_write_word_reading("".into());
+            ui.set_write_word_meaning(
+                "Freehand mode: write any Japanese word or sentence, then press Check or AI Check."
+                    .into(),
+            );
+            ui.set_write_word_slots(word_slots_model(""));
+            let mut c = canvas.borrow_mut();
+            c.clear();
+            ui.set_canvas_image(to_image(&c));
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_write_word_edited(move |text| {
+            let ui = ui_w.unwrap();
+            ui.set_write_word_slots(word_slots_model(&text));
+            if text.trim().is_empty() {
+                ui.set_write_word_reading("".into());
+                ui.set_write_word_meaning("Freehand mode.".into());
+            } else {
+                ui.set_write_word_reading("".into());
+                ui.set_write_word_meaning("Custom target — write across the boxes, then press Check or AI Check.".into());
+            }
+        });
+    }
+    {
+        let (ui_w, canvas, sheet_filter, sheet_specs, sheet_row_count) = (
+            ui.as_weak(),
+            canvas.clone(),
+            sheet_filter.clone(),
+            sheet_specs.clone(),
+            sheet_row_count.clone(),
+        );
+        ui.on_write_sheet_filter_changed(move |filter| {
+            sheet_filter.set(filter);
+            let (specs, rows_model, rc) = build_sheet(filter, None);
+            *sheet_specs.borrow_mut() = specs;
+            sheet_row_count.set(rc);
+            let ui = ui_w.unwrap();
+            clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
+            ui.set_write_sheet_rows(rows_model);
+            ui.set_write_sheet_row_count(rc as i32);
+            let mut c = canvas.borrow_mut();
+            c.resize(
+                SHEET_COLS as u32 * SHEET_CELL_PX,
+                (rc as u32 * SHEET_CELL_PX).max(SHEET_CELL_PX),
+            );
+            ui.set_canvas_image(to_image(&c));
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_write_clear_ai(move || {
+            ui_w.unwrap().set_write_ai_reply("".into());
+        });
+    }
+
+    let last_upload = Rc::new(Cell::new(Instant::now()));
+    let canvas_dirty = Rc::new(Cell::new(false));
+    let canvas_flush_timer = Rc::new(Timer::default());
+
+    {
+        let (ui_w, canvas, started, last_upload, canvas_dirty, write_mode) = (
+            ui.as_weak(),
+            canvas.clone(),
+            started.clone(),
+            last_upload.clone(),
+            canvas_dirty.clone(),
+            write_mode.clone(),
+        );
+        ui.on_pen_down(move |x, y| {
+            let ui = ui_w.unwrap();
+            if write_mode.get() == 0 {
+                clear_check_feedback(&ui);
+            }
+            let now = Instant::now();
+            *started.borrow_mut() = now;
+            last_upload.set(now);
+            canvas_dirty.set(false);
+            let mut c = canvas.borrow_mut();
+            let cw = c.width() as f32;
+            let ch = c.height() as f32;
+            let mode = write_mode.get();
+            let brush = brush_for_mode(ui.get_brush_size(), mode);
+            c.begin_with_max_rope(
+                x * cw,
+                y * ch,
+                0,
+                brush,
+                ui.get_stabilizer(),
+                rope_for_mode(mode),
+            );
+            upload_active_overlay(&ui, &c);
+        });
+    }
+    {
+        let (ui_w, canvas, started, last_upload, canvas_dirty, flush_timer) = (
+            ui.as_weak(),
+            canvas.clone(),
+            started.clone(),
+            last_upload.clone(),
+            canvas_dirty.clone(),
+            canvas_flush_timer.clone(),
+        );
+        ui.on_pen_move(move |x, y| {
+            let t = started.borrow().elapsed().as_millis() as u32;
+            let mut c = canvas.borrow_mut();
+            let cw = c.width() as f32;
+            let ch = c.height() as f32;
+            if !c.extend(x * cw, y * ch, t) {
+                return;
+            }
+            let now = Instant::now();
+            if now.duration_since(last_upload.get()) >= Duration::from_millis(4) {
+                last_upload.set(now);
+                canvas_dirty.set(false);
+                upload_active_overlay(&ui_w.unwrap(), &c);
+            } else if !canvas_dirty.get() {
+                canvas_dirty.set(true);
+                let (ui_w, canvas, last_upload, canvas_dirty) = (
+                    ui_w.clone(),
+                    canvas.clone(),
+                    last_upload.clone(),
+                    canvas_dirty.clone(),
+                );
+                flush_timer.start(TimerMode::SingleShot, Duration::from_millis(4), move || {
+                    if !canvas_dirty.replace(false) {
+                        return;
+                    }
+                    if let Some(ui) = ui_w.upgrade() {
+                        last_upload.set(Instant::now());
+                        upload_active_overlay(&ui, &canvas.borrow());
+                    }
+                });
+            }
+        });
+    }
+    {
+        let (ui_w, canvas, canvas_dirty) = (ui.as_weak(), canvas.clone(), canvas_dirty.clone());
         ui.on_pen_up(move || {
+            canvas_dirty.set(false);
+            let ui = ui_w.unwrap();
             let mut c = canvas.borrow_mut();
             c.end();
-            ui_w.unwrap().set_canvas_image(to_image(&c));
+            clear_active_overlay(&ui);
+            ui.set_canvas_image(to_image(&c));
         });
     }
     {
@@ -686,48 +1849,285 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_undo(move || {
             let ui = ui_w.unwrap();
             clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
             let mut c = canvas.borrow_mut();
             c.undo();
             ui.set_canvas_image(to_image(&c));
         });
     }
     {
-        let (ui_w, canvas) = (ui.as_weak(), canvas.clone());
+        let (ui_w, canvas, write_mode, sheet_filter, sheet_specs) = (
+            ui.as_weak(),
+            canvas.clone(),
+            write_mode.clone(),
+            sheet_filter.clone(),
+            sheet_specs.clone(),
+        );
         ui.on_clear(move || {
             let ui = ui_w.unwrap();
             clear_check_feedback(&ui);
+            clear_active_overlay(&ui);
+            ui.set_write_ai_reply("".into());
             let mut c = canvas.borrow_mut();
             c.clear();
             ui.set_canvas_image(to_image(&c));
+            if write_mode.get() == 2 {
+                let (specs, rows_model, _) = build_sheet(sheet_filter.get(), None);
+                *sheet_specs.borrow_mut() = specs;
+                ui.set_write_sheet_rows(rows_model);
+            }
         });
     }
-    {
-        let (ui_w, canvas, checker, write_items, write_idx, write_script) = (
+
+    // Shared offline check helper (uses ONNX OCR when loaded, Chamfer fallback otherwise,
+    // and returns rich top-3 ONNX diagnostics for the Qwen Local AI review).
+    let run_offline_write_check: Rc<dyn Fn() -> (bool, String)> = {
+        let (
+            ui_w,
+            canvas,
+            checker,
+            onnx_rec,
+            write_mode,
+            write_items,
+            write_idx,
+            write_script,
+            sheet_filter,
+            sheet_specs,
+            sheet_row_count,
+        ) = (
             ui.as_weak(),
             canvas.clone(),
             checker.clone(),
+            onnx_rec.clone(),
+            write_mode.clone(),
             write_items.clone(),
             write_idx.clone(),
             write_script.clone(),
+            sheet_filter.clone(),
+            sheet_specs.clone(),
+            sheet_row_count.clone(),
         );
+        Rc::new(move || {
+            let Some(ui) = ui_w.upgrade() else {
+                return (false, String::new());
+            };
+            let c = canvas.borrow();
+            let mut rec_guard = onnx_rec.borrow_mut();
+            match write_mode.get() {
+                0 => {
+                    let (_, target) = write_items[*write_idx.borrow()];
+                    let script = *write_script.borrow();
+                    let glyph = target.glyph(script);
+                    // ONNX handles all single-character kana & kanji; 2-char combos fall back to Chamfer.
+                    let (res, extra_ocr) = if glyph.chars().count() == 1 {
+                        if let Some(rec) = rec_guard.as_mut() {
+                            match rec.check_single(glyph, target.romaji, c.strokes()) {
+                                Ok((r, Some(pred))) => {
+                                    (r, format!("ONNX top-3 candidates: [{}]", pred.format_top3()))
+                                }
+                                Ok((r, None)) => (r, String::new()),
+                                Err(_) => (checker.check(script, &target, c.strokes()), String::new()),
+                            }
+                        } else {
+                            (checker.check(script, &target, c.strokes()), String::new())
+                        }
+                    } else {
+                        (checker.check(script, &target, c.strokes()), String::new())
+                    };
+                    let code = match res.verdict {
+                        Verdict::Pass => 1,
+                        Verdict::Close => 2,
+                        Verdict::Wrong | Verdict::Empty => 3,
+                    };
+                    ui.set_write_check_verdict(code);
+                    ui.set_write_check_message(res.message.clone().into());
+                    let score_txt = if res.verdict == Verdict::Empty {
+                        String::new()
+                    } else {
+                        format!("{}%", res.score)
+                    };
+                    ui.set_write_check_score(score_txt.into());
+                    let ctx = format!(
+                        "Mode: Single Character\nTarget: {glyph} ({})\nReadability score: {}%\nNote: {}\n{extra_ocr}",
+                        target.romaji,
+                        res.score,
+                        res.message
+                    );
+                    (!c.strokes().is_empty(), ctx)
+                }
+                1 => {
+                    let target = ui.get_write_word_target().to_string();
+                    let meaning = ui.get_write_word_meaning().to_string();
+                    let (res, ocr_detail) = if let Some(rec) = rec_guard.as_mut() {
+                        match rec.check_word(&target, c.strokes(), c.width() as f32) {
+                            Ok(pair) => pair,
+                            Err(_) => (
+                                checker.check_word(&target, c.strokes(), c.width() as f32),
+                                String::new(),
+                            ),
+                        }
+                    } else {
+                        (
+                            checker.check_word(&target, c.strokes(), c.width() as f32),
+                            String::new(),
+                        )
+                    };
+                    let code = match res.verdict {
+                        Verdict::Pass => 1,
+                        Verdict::Close => 2,
+                        Verdict::Wrong | Verdict::Empty => 3,
+                    };
+                    ui.set_write_check_verdict(code);
+                    ui.set_write_check_message(res.summary.clone().into());
+                    ui.set_write_check_score(if res.drawn_count == 0 {
+                        "".into()
+                    } else {
+                        format!("{}%", res.avg_score).into()
+                    });
+                    let ctx = format!(
+                        "Mode: Word/Sentence Writing\nTarget text: {}\nKnown meaning hint: {}\nRecognized text: {}\nSummary: {}\nPer-character OCR details:\n{}",
+                        if target.trim().is_empty() { "(freehand)" } else { target.trim() },
+                        meaning,
+                        res.recognized_text,
+                        res.summary,
+                        ocr_detail
+                    );
+                    (!c.strokes().is_empty(), ctx)
+                }
+                _ => {
+                    let specs = sheet_specs.borrow().clone();
+                    let rows = sheet_row_count.get();
+                    let (res, ai_weak_notes) = if let Some(rec) = rec_guard.as_mut() {
+                        match rec.check_sheet(
+                            &specs,
+                            SHEET_COLS,
+                            rows,
+                            c.width() as f32,
+                            c.height() as f32,
+                            c.strokes(),
+                        ) {
+                            Ok(pair) => pair,
+                            Err(_) => (
+                                checker.check_sheet(
+                                    &specs,
+                                    SHEET_COLS,
+                                    rows,
+                                    c.width() as f32,
+                                    c.height() as f32,
+                                    c.strokes(),
+                                ),
+                                String::new(),
+                            ),
+                        }
+                    } else {
+                        (
+                            checker.check_sheet(
+                                &specs,
+                                SHEET_COLS,
+                                rows,
+                                c.width() as f32,
+                                c.height() as f32,
+                                c.strokes(),
+                            ),
+                            String::new(),
+                        )
+                    };
+                    let (_, rows_model, _) = build_sheet(sheet_filter.get(), Some(&res.cells));
+                    ui.set_write_sheet_rows(rows_model);
+                    let code = if res.drawn_count == 0 {
+                        3
+                    } else if res.wrong_count == 0 && res.close_count == 0 {
+                        1
+                    } else {
+                        2
+                    };
+                    ui.set_write_check_verdict(code);
+                    ui.set_write_check_message(res.summary.clone().into());
+                    ui.set_write_check_score(format!("{}%", res.avg_score).into());
+                    let detail: Vec<String> = res
+                        .cells
+                        .iter()
+                        .filter(|g| g.verdict != Verdict::Empty)
+                        .map(|g| format!("{} {}%", g.glyph, g.score))
+                        .collect();
+                    let ctx = format!(
+                        "Mode: All-Kana Practice Sheet\nSummary: {}\nAll drawn characters & scores: {}\nWeak character ONNX top-3 details:\n{}",
+                        res.summary,
+                        detail.join(", "),
+                        ai_weak_notes
+                    );
+                    (!c.strokes().is_empty(), ctx)
+                }
+            }
+        })
+    };
+
+    {
+        let check = run_offline_write_check.clone();
         ui.on_write_check(move || {
+            let _ = check();
+        });
+    }
+    {
+        let (ui_w, canvas, check) = (ui.as_weak(), canvas.clone(), run_offline_write_check.clone());
+        ui.on_write_ai_check(move || {
             let ui = ui_w.unwrap();
-            let (_, target) = write_items[*write_idx.borrow()];
-            let script = *write_script.borrow();
-            let res = checker.check(script, &target, canvas.borrow().strokes());
-            let code = match res.verdict {
-                Verdict::Pass => 1,
-                Verdict::Close => 2,
-                Verdict::Wrong | Verdict::Empty => 3,
-            };
-            ui.set_write_check_verdict(code);
-            ui.set_write_check_message(res.message.into());
-            let score_txt = if res.verdict == Verdict::Empty {
-                String::new()
+            let (has_ink, context) = check();
+            if !has_ink && ui.get_write_word_target().trim().is_empty() {
+                ui.set_write_ai_reply("Draw on the canvas first, then click AI Check.".into());
+                return;
+            }
+            let model = ui.get_ai_model_path().to_string();
+            let runner = ui.get_ai_runner_path().to_string();
+            let mmproj = ui.get_ai_mmproj_path().to_string();
+
+            // Export white-paper PNG when Vision mmproj is configured.
+            let png_path: Option<PathBuf> = if !mmproj.trim().is_empty() && has_ink {
+                match canvas.borrow().encode_png_on_white() {
+                    Ok(bytes) => {
+                        let p = std::env::temp_dir().join(format!(
+                            "learnkana-write-{}.png",
+                            std::process::id()
+                        ));
+                        std::fs::write(&p, bytes).ok().map(|()| p)
+                    }
+                    Err(_) => None,
+                }
             } else {
-                format!("{}%", res.score)
+                None
             };
-            ui.set_write_check_score(score_txt.into());
+
+            ui.set_write_ai_busy(true);
+            ui.set_write_ai_reply(if png_path.is_some() {
+                "Sending canvas image to local Vision AI...".into()
+            } else {
+                "Asking local AI to review meaning & handwriting...".into()
+            });
+
+            let ui_reply = ui.as_weak();
+            std::thread::spawn(move || {
+                let res = ai::run_local_ai_with_image(
+                    &model,
+                    &runner,
+                    &mmproj,
+                    AiTask::ReviewWriting,
+                    &context,
+                    png_path.as_deref(),
+                );
+                if let Some(p) = &png_path {
+                    let _ = std::fs::remove_file(p);
+                }
+                let text = match res {
+                    Ok(ans) => ans,
+                    Err(e) => e,
+                };
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_reply.upgrade() {
+                        ui.set_write_ai_busy(false);
+                        ui.set_write_ai_reply(text.into());
+                    }
+                });
+            });
         });
     }
     {
@@ -742,6 +2142,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = ui_w.unwrap();
             let mut idx = write_idx.borrow_mut();
             *idx = if *idx == 0 { write_items.len() - 1 } else { *idx - 1 };
+            clear_active_overlay(&ui);
             let mut c = canvas.borrow_mut();
             c.clear();
             ui.set_canvas_image(to_image(&c));
@@ -760,6 +2161,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = ui_w.unwrap();
             let mut idx = write_idx.borrow_mut();
             *idx = (*idx + 1) % write_items.len();
+            clear_active_overlay(&ui);
             let mut c = canvas.borrow_mut();
             c.clear();
             ui.set_canvas_image(to_image(&c));
@@ -778,6 +2180,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = ui_w.unwrap();
             let script = script_from(i);
             *write_script.borrow_mut() = script;
+            clear_active_overlay(&ui);
             let mut c = canvas.borrow_mut();
             c.clear();
             ui.set_canvas_image(to_image(&c));

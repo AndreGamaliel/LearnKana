@@ -45,10 +45,24 @@ pub struct Settings {
     pub show_reading: bool,
     pub brush_size: f32,
     pub stabilizer: f32,
+    /// Default root folder scanned for local models (`.gguf`, ONNX OCR, Libra-TTS, Kokoro).
+    pub models_dir: String,
+    /// Default folder scanned for `llama.cpp` binaries (`llama-cli.exe`, `llama-mtmd-cli.exe`).
+    pub llama_dir: String,
     /// Optional path to a user-downloaded `.gguf` model for offline AI grammar help.
     pub ai_model_path: String,
     /// Optional path to `llama-cli` / `llama-cli.exe` (empty = search PATH).
     pub ai_runner_path: String,
+    /// Optional path to a multimodal projector `.gguf` (`mmproj*.gguf`) for Vision AI handwriting checks.
+    pub ai_mmproj_path: String,
+    /// Optional path to `LT8/japanese-handwriting-onnx` (`model.fp16.onnx`) for 3,082-class Japanese OCR.
+    pub ai_onnx_path: String,
+    /// Optional path to TTS model (Libra-TTS folder `C:\Models\libra-tts` or Kokoro `.onnx`).
+    pub tts_model_path: String,
+    /// Selected TTS voice name (Libra default: `maya`, plus `nina`, `sofia`, `aliya`, `omar`, `jon`, `bob`, `sam`).
+    pub tts_voice: String,
+    /// Selected TTS language code (default: `ja`; supports all 16 Libra-TTS languages).
+    pub tts_lang: String,
 }
 
 impl Default for Settings {
@@ -63,8 +77,23 @@ impl Default for Settings {
             show_reading: true,
             brush_size: 14.0,
             stabilizer: 0.4,
+            models_dir: if cfg!(windows) {
+                r"C:\Models".to_string()
+            } else {
+                String::new()
+            },
+            llama_dir: if cfg!(windows) {
+                r"C:\Tools\llama-cpp".to_string()
+            } else {
+                String::new()
+            },
             ai_model_path: String::new(),
             ai_runner_path: String::new(),
+            ai_mmproj_path: String::new(),
+            ai_onnx_path: String::new(),
+            tts_model_path: String::new(),
+            tts_voice: "maya".to_string(),
+            tts_lang: "ja".to_string(),
         }
     }
 }

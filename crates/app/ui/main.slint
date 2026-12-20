@@ -2,7 +2,7 @@ import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { NavItem } from "widgets.slint";
 import { HomePage } from "home_page.slint";
-import { WritePage } from "write_page.slint";
+import { WritePage, SheetCellItem, SheetRowItem } from "write_page.slint";
 import { SettingsPage } from "settings_page.slint";
 import { KanaPage, KanaRow, KanaCell } from "kana_page.slint";
 import { PracticePage } from "practice_page.slint";
@@ -12,12 +12,13 @@ import { DictionaryPage } from "dictionary_page.slint";
 import { LessonsPage, LessonItem } from "lessons_page.slint";
 import { KanjiPage, KanjiItem } from "kanji_page.slint";
 import { GrammarPage, GrammarIssueItem } from "grammar_page.slint";
+import { AiPage, ModelItem } from "ai_page.slint";
 
 import "fonts/MPLUSRounded1c-Regular.ttf";
 import "fonts/MPLUSRounded1c-Bold.ttf";
 
 // Rust reads and writes the theme through this global.
-export { Theme, KanaRow, KanaCell, WordItem, SentenceItem, LessonItem, KanjiItem, GrammarIssueItem }
+export { Theme, KanaRow, KanaCell, WordItem, SentenceItem, LessonItem, KanjiItem, GrammarIssueItem, SheetCellItem, SheetRowItem, ModelItem }
 
 export component MainWindow inherits Window {
     title: "LearnKana";
@@ -30,7 +31,7 @@ export component MainWindow inherits Window {
 
     in property <string> app-version;
     // 0 = Home, 1 = Lessons, 2 = Kana, 3 = Words, 4 = Sentences, 5 = Dictionary,
-    // 6 = Grammar, 7 = Practice, 8 = Write, 9 = Kanji, 10 = Settings
+    // 6 = Grammar, 7 = Local AI, 8 = Practice, 9 = Write, 10 = Kanji, 11 = Settings
     in-out property <int> page: 0;
 
     // Summary / SRS status
@@ -71,14 +72,54 @@ export component MainWindow inherits Window {
     in property <string> grammar-register: "—";
     in property <string> grammar-kana-preview;
     in property <[GrammarIssueItem]> grammar-issues;
+    in-out property <string> ai-models-dir;
+    in-out property <string> ai-llama-dir;
+    in property <string> ai-scan-summary;
+    in property <[ModelItem]> ai-scanned-llms;
+    in property <[ModelItem]> ai-scanned-mmprojs;
+    in property <[ModelItem]> ai-scanned-ocr;
+    in property <[ModelItem]> ai-scanned-tts;
+    in property <[ModelItem]> ai-scanned-runners;
     in-out property <string> ai-model-path;
     in-out property <string> ai-runner-path;
+    in-out property <string> ai-mmproj-path;
+    in-out property <string> ai-onnx-path;
+    in-out property <string> tts-model-path;
+    in-out property <string> tts-voice: "maya";
+    in-out property <string> tts-lang: "ja";
     in property <string> ai-status;
+    in property <bool> ai-ready: false;
+    in property <bool> ai-vision-ready: false;
+    in property <bool> ai-onnx-ready: false;
+    in property <bool> tts-ready: false;
+    in property <bool> tts-speaking: false;
+    in property <string> write-ocr-badge: "OCR: Built-in";
     in property <bool> ai-busy: false;
+    in-out property <string> ai-prompt;
     in property <string> ai-reply;
     callback grammar-check(string);
-    callback ai-save-config(string, string);
+    callback ai-scan-folders(string, string);
+    callback ai-browse-models-dir();
+    callback ai-browse-llama-dir();
+    callback ai-select-model(string);
+    callback ai-select-runner(string);
+    callback ai-select-mmproj(string);
+    callback ai-select-ocr(string);
+    callback ai-select-tts(string);
+    callback ai-browse-model();
+    callback ai-browse-runner();
+    callback ai-browse-mmproj();
+    callback ai-browse-onnx();
+    callback ai-browse-tts();
+    callback tts-select-voice(string);
+    callback tts-select-lang(string);
+    callback tts-test-voice();
+    callback speak-text(string);
+    callback ai-auto-detect();
+    callback ai-save-config(string, string, string, string, string);
     callback ai-ask(int, string);
+    callback ai-clear-reply();
+    callback open-write-text(string);
 
     // Practice
     in-out property <int> quiz-state: 0;
@@ -106,6 +147,12 @@ export component MainWindow inherits Window {
     callback refresh-summary();
 
     in property <image> canvas-image;
+    in property <image> active-image;
+    in property <float> active-x: 0;
+    in property <float> active-y: 0;
+    in property <float> active-w: 0;
+    in property <float> active-h: 0;
+    in-out property <int> write-mode: 0;
     in-out property <float> brush-size: 14;
     in-out property <float> stabilizer: 0.4;
     in-out property <bool> show-guide: true;
@@ -115,9 +162,18 @@ export component MainWindow inherits Window {
     in property <string> write-target-romaji: "a";
     in property <string> write-target-meta: "Vowels · 1 / 104";
     in property <bool> write-target-is-combo: false;
+    in-out property <string> write-word-target: "こんにちは";
+    in property <string> write-word-reading: "こんにちは";
+    in property <string> write-word-meaning: "Hello / Good afternoon";
+    in property <[string]> write-word-slots;
+    in-out property <int> write-sheet-filter: 2;
+    in property <[SheetRowItem]> write-sheet-rows;
+    in property <int> write-sheet-row-count: 20;
     in property <int> write-check-verdict: 0;
     in property <string> write-check-message;
     in property <string> write-check-score;
+    in property <bool> write-ai-busy: false;
+    in property <string> write-ai-reply;
 
     callback pen-down(float, float);
     callback pen-move(float, float);
@@ -125,9 +181,18 @@ export component MainWindow inherits Window {
     callback undo();
     callback clear();
     callback write-check();
+    callback write-ai-check();
+    callback write-clear-ai();
+    callback write-mode-changed(int);
     callback write-prev();
     callback write-next();
     callback write-script-changed(int);
+    callback write-word-prev();
+    callback write-word-next();
+    callback write-sentence-next();
+    callback write-word-freehand();
+    callback write-word-edited(string);
+    callback write-sheet-filter-changed(int);
     callback save-settings();
     callback accent-hex-entered(string);
     // 0 = light, 1 = dark, +2 when high contrast. Rust picks the ink color from it.
@@ -235,32 +300,40 @@ export component MainWindow inherits Window {
                 }
             }
             NavItem {
-                text: "Practice";
+                text: "Local AI";
                 active: root.page == 7;
                 clicked => {
                     root.page = 7;
+                    root.ai-scan-folders(root.ai-models-dir, root.ai-llama-dir);
+                }
+            }
+            NavItem {
+                text: "Practice";
+                active: root.page == 8;
+                clicked => {
+                    root.page = 8;
                     root.refresh-summary();
                 }
             }
             NavItem {
                 text: "Write";
-                active: root.page == 8;
-                clicked => {
-                    root.page = 8;
-                }
-            }
-            NavItem {
-                text: "Kanji";
                 active: root.page == 9;
                 clicked => {
                     root.page = 9;
                 }
             }
             NavItem {
-                text: "Settings";
+                text: "Kanji";
                 active: root.page == 10;
                 clicked => {
                     root.page = 10;
+                }
+            }
+            NavItem {
+                text: "Settings";
+                active: root.page == 11;
+                clicked => {
+                    root.page = 11;
                 }
             }
 
@@ -290,15 +363,15 @@ export component MainWindow inherits Window {
             hira-unlocked: root.hira-unlocked;
             kata-unlocked: root.kata-unlocked;
             open-review => {
-                root.page = 7;
+                root.page = 8;
                 root.quiz-start-review(false);
             }
             open-practice => {
-                root.page = 7;
+                root.page = 8;
                 root.refresh-summary();
             }
             open-write => {
-                root.page = 8;
+                root.page = 9;
             }
         }
 
@@ -315,6 +388,9 @@ export component MainWindow inherits Window {
             script <=> root.kana-script;
             script-changed(i) => {
                 root.kana-script-changed(i);
+            }
+            speak(t) => {
+                root.speak-text(t);
             }
         }
 
@@ -333,6 +409,17 @@ export component MainWindow inherits Window {
             settings-changed => {
                 root.save-settings();
             }
+            ask-ai(q) => {
+                root.ai-prompt = q;
+                root.page = 7;
+                root.ai-ask(4, q);
+            }
+            practice-write(t) => {
+                root.open-write-text(t);
+            }
+            speak(t) => {
+                root.speak-text(t);
+            }
         }
 
         if root.page == 4: SentencesPage {
@@ -350,6 +437,17 @@ export component MainWindow inherits Window {
             settings-changed => {
                 root.save-settings();
             }
+            ask-ai(q) => {
+                root.ai-prompt = q;
+                root.page = 7;
+                root.ai-ask(0, q);
+            }
+            practice-write(t) => {
+                root.open-write-text(t);
+            }
+            speak(t) => {
+                root.speak-text(t);
+            }
         }
 
         if root.page == 5: DictionaryPage {
@@ -363,6 +461,17 @@ export component MainWindow inherits Window {
             search(q) => {
                 root.dict-search(q);
             }
+            ask-ai(q) => {
+                root.ai-prompt = q;
+                root.page = 7;
+                root.ai-ask(4, q);
+            }
+            practice-write(t) => {
+                root.open-write-text(t);
+            }
+            speak(t) => {
+                root.speak-text(t);
+            }
         }
 
         if root.page == 6: GrammarPage {
@@ -373,23 +482,108 @@ export component MainWindow inherits Window {
             register-text: root.grammar-register;
             kana-preview: root.grammar-kana-preview;
             issues: root.grammar-issues;
-            ai-model-path <=> root.ai-model-path;
-            ai-runner-path <=> root.ai-runner-path;
-            ai-status: root.ai-status;
-            ai-busy: root.ai-busy;
-            ai-reply: root.ai-reply;
+            ai-ready: root.ai-ready;
             check-grammar(s) => {
                 root.grammar-check(s);
             }
-            save-ai-config(m, r) => {
-                root.ai-save-config(m, r);
+            open-local-ai => {
+                if (root.grammar-sentence != "") {
+                    root.ai-prompt = root.grammar-sentence;
+                }
+                root.page = 7;
+            }
+        }
+
+        if root.page == 7: AiPage {
+            width: root.width - root.sidebar-width;
+            height: root.height;
+            models-dir <=> root.ai-models-dir;
+            llama-dir <=> root.ai-llama-dir;
+            scan-summary: root.ai-scan-summary;
+            scanned-llms: root.ai-scanned-llms;
+            scanned-mmprojs: root.ai-scanned-mmprojs;
+            scanned-ocr: root.ai-scanned-ocr;
+            scanned-tts: root.ai-scanned-tts;
+            scanned-runners: root.ai-scanned-runners;
+            model-path <=> root.ai-model-path;
+            runner-path <=> root.ai-runner-path;
+            mmproj-path <=> root.ai-mmproj-path;
+            onnx-path <=> root.ai-onnx-path;
+            tts-path <=> root.tts-model-path;
+            tts-voice <=> root.tts-voice;
+            tts-lang <=> root.tts-lang;
+            status: root.ai-status;
+            ready: root.ai-ready;
+            vision-ready: root.ai-vision-ready;
+            onnx-ready: root.ai-onnx-ready;
+            tts-ready: root.tts-ready;
+            tts-speaking: root.tts-speaking;
+            busy: root.ai-busy;
+            prompt <=> root.ai-prompt;
+            reply: root.ai-reply;
+            scan-folders(m, l) => {
+                root.ai-scan-folders(m, l);
+            }
+            browse-models-dir => {
+                root.ai-browse-models-dir();
+            }
+            browse-llama-dir => {
+                root.ai-browse-llama-dir();
+            }
+            select-model(p) => {
+                root.ai-select-model(p);
+            }
+            select-runner(p) => {
+                root.ai-select-runner(p);
+            }
+            select-mmproj(p) => {
+                root.ai-select-mmproj(p);
+            }
+            select-ocr(p) => {
+                root.ai-select-ocr(p);
+            }
+            select-tts(p) => {
+                root.ai-select-tts(p);
+            }
+            browse-model => {
+                root.ai-browse-model();
+            }
+            browse-runner => {
+                root.ai-browse-runner();
+            }
+            browse-mmproj => {
+                root.ai-browse-mmproj();
+            }
+            browse-onnx => {
+                root.ai-browse-onnx();
+            }
+            browse-tts => {
+                root.ai-browse-tts();
+            }
+            select-voice(v) => {
+                root.tts-select-voice(v);
+            }
+            select-lang(l) => {
+                root.tts-select-lang(l);
+            }
+            test-voice => {
+                root.tts-test-voice();
+            }
+            auto-detect => {
+                root.ai-auto-detect();
+            }
+            save-config(m, r, v, o, t) => {
+                root.ai-save-config(m, r, v, o, t);
             }
             ask-ai(t, s) => {
                 root.ai-ask(t, s);
             }
+            clear-reply => {
+                root.ai-clear-reply();
+            }
         }
 
-        if root.page == 7: PracticePage {
+        if root.page == 8: PracticePage {
             width: root.width - root.sidebar-width;
             height: root.height;
             state <=> root.quiz-state;
@@ -429,10 +623,16 @@ export component MainWindow inherits Window {
             }
         }
 
-        if root.page == 8: WritePage {
+        if root.page == 9: WritePage {
             width: root.width - root.sidebar-width;
             height: root.height;
+            write-mode <=> root.write-mode;
             canvas-image: root.canvas-image;
+            active-image: root.active-image;
+            active-x: root.active-x;
+            active-y: root.active-y;
+            active-w: root.active-w;
+            active-h: root.active-h;
             brush-size <=> root.brush-size;
             stabilizer <=> root.stabilizer;
             show-guide <=> root.show-guide;
@@ -442,48 +642,57 @@ export component MainWindow inherits Window {
             target-romaji: root.write-target-romaji;
             target-meta: root.write-target-meta;
             target-is-combo: root.write-target-is-combo;
+            word-target <=> root.write-word-target;
+            word-reading: root.write-word-reading;
+            word-meaning: root.write-word-meaning;
+            word-slots: root.write-word-slots;
+            sheet-filter <=> root.write-sheet-filter;
+            sheet-rows: root.write-sheet-rows;
+            sheet-row-count: root.write-sheet-row-count;
             check-verdict: root.write-check-verdict;
             check-message: root.write-check-message;
             check-score: root.write-check-score;
-            pen-down(x, y) => {
-                root.pen-down(x, y);
-            }
-            pen-move(x, y) => {
-                root.pen-move(x, y);
-            }
-            pen-up => {
-                root.pen-up();
-            }
-            undo => {
-                root.undo();
-            }
-            clear => {
-                root.clear();
-            }
-            check-drawing => {
-                root.write-check();
-            }
-            prev-kana => {
-                root.write-prev();
-            }
-            next-kana => {
-                root.write-next();
-            }
-            script-changed(i) => {
-                root.write-script-changed(i);
-            }
-            settings-changed => {
-                root.save-settings();
-            }
+            ai-busy: root.write-ai-busy;
+            ai-reply: root.write-ai-reply;
+            onnx-active: root.ai-onnx-ready;
+            ocr-badge: root.write-ocr-badge;
+            pen-down(x, y) => { root.pen-down(x, y); }
+            pen-move(x, y) => { root.pen-move(x, y); }
+            pen-up => { root.pen-up(); }
+            undo => { root.undo(); }
+            clear => { root.clear(); }
+            check-drawing => { root.write-check(); }
+            ai-check-drawing => { root.write-ai-check(); }
+            clear-ai-reply => { root.write-clear-ai(); }
+            mode-changed(m) => { root.write-mode-changed(m); }
+            prev-kana => { root.write-prev(); }
+            next-kana => { root.write-next(); }
+            script-changed(i) => { root.write-script-changed(i); }
+            word-prev => { root.write-word-prev(); }
+            word-next => { root.write-word-next(); }
+            sentence-next => { root.write-sentence-next(); }
+            word-freehand => { root.write-word-freehand(); }
+            word-target-edited(t) => { root.write-word-edited(t); }
+            sheet-filter-changed(f) => { root.write-sheet-filter-changed(f); }
+            settings-changed => { root.save-settings(); }
+            speak(t) => { root.speak-text(t); }
         }
 
-        if root.page == 9: KanjiPage {
+        if root.page == 10: KanjiPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             items: root.kanji-items;
+            ask-ai(q) => {
+                root.ai-prompt = q;
+                root.page = 7;
+                root.ai-ask(4, q);
+            }
+            practice-write(t) => {
+                root.open-write-text(t);
+            }
         }
 
-        if root.page == 10: SettingsPage {
+        if root.page == 11: SettingsPage {
             width: root.width - root.sidebar-width;
             height: root.height;
             app-version: root.app-version;

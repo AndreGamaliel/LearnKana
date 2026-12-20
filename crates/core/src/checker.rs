@@ -36,6 +36,43 @@ pub struct CheckResult {
     pub message: String,
 }
 
+#[derive(Clone, Debug)]
+pub struct CharGrade {
+    pub glyph: String,
+    pub verdict: Verdict,
+    pub score: u8,
+    pub note: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SequenceCheckResult {
+    pub verdict: Verdict,
+    pub avg_score: u8,
+    pub drawn_count: usize,
+    pub total_count: usize,
+    pub recognized_text: String,
+    pub chars: Vec<CharGrade>,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct SheetCellSpec {
+    pub glyph: String,
+    pub romaji: String,
+    pub script: Script,
+}
+
+#[derive(Clone, Debug)]
+pub struct SheetCheckResult {
+    pub drawn_count: usize,
+    pub passed_count: usize,
+    pub close_count: usize,
+    pub wrong_count: usize,
+    pub avg_score: u8,
+    pub cells: Vec<CharGrade>,
+    pub summary: String,
+}
+
 struct GlyphTemplate {
     kana: Kana,
     mask: [bool; GRID_LEN],
@@ -43,6 +80,7 @@ struct GlyphTemplate {
 }
 
 pub struct HandwritingChecker {
+    font: Font,
     hira: Vec<GlyphTemplate>,
     kata: Vec<GlyphTemplate>,
 }
@@ -61,7 +99,7 @@ impl HandwritingChecker {
             .iter()
             .filter_map(|&k| build_template(&font, k, Script::Katakana))
             .collect();
-        Ok(Self { hira, kata })
+        Ok(Self { font, hira, kata })
     }
 
     /// Check `strokes` against `target` in `script`.
@@ -134,6 +172,391 @@ impl HandwritingChecker {
 
         CheckResult { verdict, score, best_glyph, best_romaji, message }
     }
+
+    /// Check `strokes` against any Japanese character (Hiragana, Katakana, or Kanji).
+    pub fn check_glyph(&self, glyph: &str, strokes: &[Stroke]) -> CheckResult {
+        if let Some(t) = self.hira.iter().find(|t| t.kana.hira == glyph) {
+            return self.check(Script::Hiragana, &t.kana, strokes);
+        }
+        if let Some(t) = self.kata.iter().find(|t| t.kana.kata == glyph) {
+            return self.check(Script::Katakana, &t.kana, strokes);
+        }
+        let Some((user_mask, user_dt)) = rasterize_strokes(strokes) else {
+            return CheckResult {
+                verdict: Verdict::Empty,
+                score: 0,
+                best_glyph: String::new(),
+                best_romaji: String::new(),
+                message: "Not drawn yet.".into(),
+            };
+        };
+        let Some(ref_mask) = rasterize_text(&self.font, glyph) else {
+            return CheckResult {
+                verdict: Verdict::Close,
+                score: 70,
+                best_glyph: glyph.to_string(),
+                best_romaji: String::new(),
+                message: format!("Drawn ({glyph})."),
+            };
+        };
+        let ref_dt = distance_transform(&ref_mask);
+        let dist = chamfer_distance(&user_mask, &user_dt, &ref_mask, &ref_dt);
+        let score = dist_to_score(dist);
+        let (verdict, message) = if dist <= 0.105 {
+            (Verdict::Pass, format!("Readable {glyph}!"))
+        } else if dist <= 0.135 {
+            (Verdict::Close, format!("Close to {glyph}."))
+        } else {
+            (Verdict::Wrong, format!("Hard to read as {glyph}."))
+        };
+        CheckResult {
+            verdict,
+            score,
+            best_glyph: glyph.to_string(),
+            best_romaji: String::new(),
+            message,
+        }
+    }
+
+    /// Recognize a single drawn cluster against all Hiragana & Katakana templates.
+    pub fn recognize_kana(&self, strokes: &[Stroke]) -> Option<(String, String, u8)> {
+        let (user_mask, user_dt) = rasterize_strokes(strokes)?;
+        let mut best: Option<(String, String, f32)> = None;
+        for (script, list) in [(Script::Hiragana, &self.hira), (Script::Katakana, &self.kata)] {
+            for t in list {
+                if t.kana.glyph(script).chars().count() > 1 {
+                    continue;
+                }
+                let d = chamfer_distance(&user_mask, &user_dt, &t.mask, &t.dt);
+                if best.as_ref().is_none_or(|(_, _, bd)| d < *bd) {
+                    best = Some((
+                        t.kana.glyph(script).to_string(),
+                        t.kana.romaji.to_string(),
+                        d,
+                    ));
+                }
+            }
+        }
+        best.map(|(g, r, d)| (g, r, dist_to_score(d)))
+    }
+
+    /// Check a multi-character Japanese word or sentence drawn across a horizontal canvas.
+    ///
+    /// When `target_text` is non-empty, strokes are assigned to equal-width character slots across
+    /// `canvas_w` (matching the subtle guide boxes). When `target_text` is empty (freehand),
+    /// strokes are grouped horizontally by bounding-box spacing and recognized against kana.
+    pub fn check_word(
+        &self,
+        target_text: &str,
+        strokes: &[Stroke],
+        canvas_w: f32,
+    ) -> SequenceCheckResult {
+        if strokes.is_empty() {
+            return SequenceCheckResult {
+                verdict: Verdict::Empty,
+                avg_score: 0,
+                drawn_count: 0,
+                total_count: target_chars(target_text).len(),
+                recognized_text: String::new(),
+                chars: Vec::new(),
+                summary: "Write on the canvas first, then press Check or AI Check.".into(),
+            };
+        }
+
+        let targets = target_chars(target_text);
+        if targets.is_empty() {
+            // Freehand mode: cluster strokes left-to-right and recognize each character.
+            let clusters = cluster_strokes_horizontal(strokes);
+            let mut grades = Vec::with_capacity(clusters.len());
+            let mut recognized = String::new();
+            let mut score_sum = 0u32;
+            for cl in &clusters {
+                if let Some((g, r, sc)) = self.recognize_kana(cl) {
+                    recognized.push_str(&g);
+                    score_sum += sc as u32;
+                    grades.push(CharGrade {
+                        glyph: g.clone(),
+                        verdict: if sc >= 55 { Verdict::Pass } else { Verdict::Close },
+                        score: sc,
+                        note: format!("{g} ({r}) {sc}%"),
+                    });
+                }
+            }
+            let avg = if grades.is_empty() {
+                0
+            } else {
+                (score_sum / grades.len() as u32) as u8
+            };
+            let summary = if recognized.is_empty() {
+                "Could not recognize freehand kana. Try AI Check (Vision) or pick a target word.".into()
+            } else {
+                format!(
+                    "Freehand guess: {recognized} ({} chars · avg {avg}%). Click AI Check to explain & review.",
+                    grades.len()
+                )
+            };
+            return SequenceCheckResult {
+                verdict: if avg >= 55 { Verdict::Pass } else { Verdict::Close },
+                avg_score: avg,
+                drawn_count: grades.len(),
+                total_count: grades.len(),
+                recognized_text: recognized,
+                chars: grades,
+                summary,
+            };
+        }
+
+        let n = targets.len();
+        let slot_w = (canvas_w / n as f32).max(1.0);
+        let mut buckets: Vec<Vec<Stroke>> = vec![Vec::new(); n];
+        for s in strokes {
+            if let Some((cx, _)) = stroke_center(s) {
+                let idx = ((cx / slot_w).floor() as isize).clamp(0, (n - 1) as isize) as usize;
+                buckets[idx].push(s.clone());
+            }
+        }
+
+        let mut grades = Vec::with_capacity(n);
+        let mut drawn = 0usize;
+        let mut passed = 0usize;
+        let mut score_sum = 0u32;
+        let mut parts = Vec::with_capacity(n);
+
+        for (ch, slot_strokes) in targets.iter().zip(buckets.iter()) {
+            let g = ch.to_string();
+            if slot_strokes.is_empty() {
+                grades.push(CharGrade {
+                    glyph: g.clone(),
+                    verdict: Verdict::Empty,
+                    score: 0,
+                    note: format!("{g}: empty"),
+                });
+                parts.push(format!("{g} —"));
+            } else {
+                let res = self.check_glyph(&g, slot_strokes);
+                drawn += 1;
+                if res.verdict == Verdict::Pass {
+                    passed += 1;
+                }
+                score_sum += res.score as u32;
+                let tag = match res.verdict {
+                    Verdict::Pass => "OK",
+                    Verdict::Close => "close",
+                    Verdict::Wrong => "check",
+                    Verdict::Empty => "—",
+                };
+                parts.push(format!("{g} {}% ({tag})", res.score));
+                grades.push(CharGrade {
+                    glyph: g,
+                    verdict: res.verdict,
+                    score: res.score,
+                    note: res.message,
+                });
+            }
+        }
+
+        let avg = if drawn == 0 {
+            0
+        } else {
+            (score_sum / drawn as u32) as u8
+        };
+        let verdict = if drawn == 0 {
+            Verdict::Empty
+        } else if passed == n || (passed * 4 >= drawn * 3 && avg >= 60) {
+            Verdict::Pass
+        } else if avg >= 45 {
+            Verdict::Close
+        } else {
+            Verdict::Wrong
+        };
+        let summary = format!(
+            "{passed}/{n} readable (drawn {drawn}/{n} · avg {avg}%): {}",
+            parts.join("  ·  ")
+        );
+        SequenceCheckResult {
+            verdict,
+            avg_score: avg,
+            drawn_count: drawn,
+            total_count: n,
+            recognized_text: targets.iter().collect(),
+            chars: grades,
+            summary,
+        }
+    }
+
+    /// Grade an all-kana grid sheet where each cell `(row, col)` corresponds to `cells[row * cols + col]`.
+    pub fn check_sheet(
+        &self,
+        cells: &[SheetCellSpec],
+        cols: usize,
+        rows: usize,
+        canvas_w: f32,
+        canvas_h: f32,
+        strokes: &[Stroke],
+    ) -> SheetCheckResult {
+        let total = cells.len();
+        if total == 0 || cols == 0 || rows == 0 {
+            return SheetCheckResult {
+                drawn_count: 0,
+                passed_count: 0,
+                close_count: 0,
+                wrong_count: 0,
+                avg_score: 0,
+                cells: Vec::new(),
+                summary: "Empty sheet.".into(),
+            };
+        }
+
+        let cell_w = (canvas_w / cols as f32).max(1.0);
+        let cell_h = (canvas_h / rows as f32).max(1.0);
+        let mut buckets: Vec<Vec<Stroke>> = vec![Vec::new(); total];
+
+        for s in strokes {
+            if let Some((cx, cy)) = stroke_center(s) {
+                let col = ((cx / cell_w).floor() as isize).clamp(0, (cols - 1) as isize) as usize;
+                let row = ((cy / cell_h).floor() as isize).clamp(0, (rows - 1) as isize) as usize;
+                let idx = row * cols + col;
+                if idx < total {
+                    buckets[idx].push(s.clone());
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(total);
+        let mut drawn = 0usize;
+        let mut passed = 0usize;
+        let mut close = 0usize;
+        let mut wrong = 0usize;
+        let mut score_sum = 0u32;
+        let mut weak: Vec<String> = Vec::new();
+
+        for (spec, cell_strokes) in cells.iter().zip(buckets.iter()) {
+            if spec.glyph.is_empty() || cell_strokes.is_empty() {
+                out.push(CharGrade {
+                    glyph: spec.glyph.clone(),
+                    verdict: Verdict::Empty,
+                    score: 0,
+                    note: String::new(),
+                });
+                continue;
+            }
+            let res = self.check_glyph(&spec.glyph, cell_strokes);
+            drawn += 1;
+            score_sum += res.score as u32;
+            match res.verdict {
+                Verdict::Pass => passed += 1,
+                Verdict::Close => {
+                    close += 1;
+                    weak.push(format!("{} ({}%)", spec.glyph, res.score));
+                }
+                Verdict::Wrong => {
+                    wrong += 1;
+                    weak.push(format!("{} ({}%)", spec.glyph, res.score));
+                }
+                Verdict::Empty => {}
+            }
+            out.push(CharGrade {
+                glyph: spec.glyph.clone(),
+                verdict: res.verdict,
+                score: res.score,
+                note: res.message,
+            });
+        }
+
+        let avg = if drawn == 0 {
+            0
+        } else {
+            (score_sum / drawn as u32) as u8
+        };
+        let summary = if drawn == 0 {
+            "Write characters into any boxes on the sheet, then press Check All or AI Check All."
+                .into()
+        } else if weak.is_empty() {
+            format!("All {drawn} drawn characters look readable! (Avg {avg}%)")
+        } else {
+            let preview: Vec<_> = weak.iter().take(8).cloned().collect();
+            format!(
+                "Checked {drawn}: {passed} pass · {close} close · {wrong} needs practice (Avg {avg}%). Focus next: {}",
+                preview.join(", ")
+            )
+        };
+
+        SheetCheckResult {
+            drawn_count: drawn,
+            passed_count: passed,
+            close_count: close,
+            wrong_count: wrong,
+            avg_score: avg,
+            cells: out,
+            summary,
+        }
+    }
+}
+
+/// Extract drawable Japanese characters from a word/sentence (ignoring spaces and punctuation).
+pub fn target_chars(text: &str) -> Vec<char> {
+    text.chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '。' | '、' | '！' | '？' | '!' | '?' | '.' | ',' | '「' | '」' | '（' | '）' | '(' | ')' | '・'
+                )
+        })
+        .collect()
+}
+
+fn stroke_bounds(s: &Stroke) -> Option<(f32, f32, f32, f32)> {
+    let pts = if s.path.is_empty() { &s.raw } else { &s.path };
+    if pts.is_empty() {
+        return None;
+    }
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for p in pts {
+        min_x = min_x.min(p.x);
+        min_y = min_y.min(p.y);
+        max_x = max_x.max(p.x);
+        max_y = max_y.max(p.y);
+    }
+    Some((min_x, min_y, max_x, max_y))
+}
+
+pub(crate) fn stroke_center(s: &Stroke) -> Option<(f32, f32)> {
+    let (x0, y0, x1, y1) = stroke_bounds(s)?;
+    Some(((x0 + x1) * 0.5, (y0 + y1) * 0.5))
+}
+
+pub(crate) fn cluster_strokes_horizontal(strokes: &[Stroke]) -> Vec<Vec<Stroke>> {
+    let mut items: Vec<(f32, f32, f32, Stroke)> = strokes
+        .iter()
+        .filter_map(|s| {
+            let (x0, y0, x1, y1) = stroke_bounds(s)?;
+            Some((x0, x1, (y1 - y0).max(20.0), s.clone()))
+        })
+        .collect();
+    if items.is_empty() {
+        return Vec::new();
+    }
+    items.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let avg_h = items.iter().map(|i| i.2).sum::<f32>() / items.len() as f32;
+    let gap_thresh = (avg_h * 0.28).max(18.0);
+
+    let mut groups: Vec<(f32, Vec<Stroke>)> = Vec::new();
+    for (x0, x1, _, s) in items {
+        if let Some((cur_max_x, cur_strokes)) = groups.last_mut() {
+            if x0 <= *cur_max_x + gap_thresh {
+                *cur_max_x = cur_max_x.max(x1);
+                cur_strokes.push(s);
+                continue;
+            }
+        }
+        groups.push((x1, vec![s]));
+    }
+    groups.into_iter().map(|(_, g)| g).collect()
 }
 
 fn dist_to_score(dist: f32) -> u8 {
@@ -506,5 +929,26 @@ mod tests {
         }
         let res = checker.check(Script::Hiragana, &find_kana("く"), &scribble);
         assert_ne!(res.verdict, Verdict::Pass, "scribble should not pass: {res:?}");
+    }
+
+    #[test]
+    fn checks_multi_char_word_and_sheet() {
+        let checker = HandwritingChecker::from_font_bytes(FONT).unwrap();
+        // Draw "くへ" across two horizontal slots on a 600px wide canvas
+        let ku = stroke(&[(200.0, 50.0), (110.0, 150.0), (205.0, 250.0)]);
+        let he = stroke(&[(350.0, 180.0), (420.0, 110.0), (540.0, 200.0)]);
+        let word_res = checker.check_word("くへ", &[ku.clone(), he.clone()], 600.0);
+        assert_eq!(word_res.drawn_count, 2);
+        assert_eq!(word_res.total_count, 2);
+        assert_eq!(word_res.verdict, Verdict::Pass, "got: {word_res:?}");
+
+        // Sheet check: 2 cols x 1 row on 600x300 canvas
+        let specs = vec![
+            SheetCellSpec { glyph: "く".into(), romaji: "ku".into(), script: Script::Hiragana },
+            SheetCellSpec { glyph: "へ".into(), romaji: "he".into(), script: Script::Hiragana },
+        ];
+        let sheet_res = checker.check_sheet(&specs, 2, 1, 600.0, 300.0, &[ku, he]);
+        assert_eq!(sheet_res.drawn_count, 2);
+        assert_eq!(sheet_res.passed_count, 2, "got: {sheet_res:?}");
     }
 }

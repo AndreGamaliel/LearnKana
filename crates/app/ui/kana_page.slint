@@ -17,6 +17,7 @@ export component KanaPage inherits Rectangle {
     in-out property <int> script: 0;
     // 0 = hiragana, 1 = katakana
     callback script-changed(int);
+    callback speak(string);
 
     VerticalLayout {
         x: 0px;
@@ -35,7 +36,7 @@ export component KanaPage inherits Rectangle {
                 font-weight: 600;
             }
             Text {
-                text: "The Japanese alphabets. Learn them in order, row by row.";
+                text: "The Japanese alphabets. Click any character to hear its pronunciation.";
                 color: Theme.muted;
                 font-size: Theme.fs(13px);
             }
@@ -79,10 +80,10 @@ export component KanaPage inherits Rectangle {
                         for cell in row.cells: Rectangle {
                             width: 72px;
                             height: 82px;
-                            background: Theme.card;
+                            background: cell-ta.has-hover ? Theme.hover : Theme.card;
                             border-radius: 14px;
                             border-width: 1px;
-                            border-color: Theme.border;
+                            border-color: cell-ta.has-hover ? Theme.accent : Theme.border;
                             VerticalLayout {
                                 alignment: center;
                                 spacing: 2px;
@@ -97,6 +98,12 @@ export component KanaPage inherits Rectangle {
                                     color: Theme.accent;
                                     font-size: Theme.fs(12px);
                                     horizontal-alignment: center;
+                                }
+                            }
+                            cell-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.speak(cell.glyph);
                                 }
                             }
                         }

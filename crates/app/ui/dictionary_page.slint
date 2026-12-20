@@ -1,4 +1,4 @@
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { LineEdit, ListView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Card } from "widgets.slint";
 import { WordItem, WordCard } from "words_page.slint";
@@ -11,6 +11,9 @@ export component DictionaryPage inherits Rectangle {
     in property <bool> show-romaji: true;
 
     callback search(string);
+    callback ask-ai(string);
+    callback practice-write(string);
+    callback speak(string);
 
     VerticalLayout {
         x: 0px;
@@ -58,14 +61,17 @@ export component DictionaryPage inherits Rectangle {
             }
         }
 
-        if root.results.length > 0: ScrollView {
-            VerticalLayout {
-                spacing: 10px;
-                alignment: start;
-                for w in root.results: WordCard {
+        if root.results.length > 0: ListView {
+            for w in root.results: VerticalLayout {
+                padding-bottom: 10px;
+                padding-right: 10px;
+                WordCard {
                     item: w;
                     show-reading: root.show-reading;
                     show-romaji: root.show-romaji;
+                    ask-ai(q) => { root.ask-ai(q); }
+                    practice-write(t) => { root.practice-write(t); }
+                    speak(t) => { root.speak(t); }
                 }
             }
         }

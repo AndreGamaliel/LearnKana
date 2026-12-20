@@ -8,7 +8,9 @@ repository.workspace = true
 
 [dependencies]
 learnkana-core = { path = "../core" }
-slint = "1.19"
+rfd = "0.15"
+rodio = { version = "0.23", default-features = false, features = ["playback"] }
+slint = { version = "1.19", features = ["renderer-femtovg-wgpu"] }
 
 [build-dependencies]
 slint-build = "1.19"

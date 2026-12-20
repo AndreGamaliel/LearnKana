@@ -46,7 +46,11 @@ pub struct StrokeBuilder {
 
 impl StrokeBuilder {
     pub fn new(start: Point, width: f32, strength: f32) -> Self {
-        let rope = strength.clamp(0.0, 1.0) * MAX_ROPE;
+        Self::with_max_rope(start, width, strength, MAX_ROPE)
+    }
+
+    pub fn with_max_rope(start: Point, width: f32, strength: f32, max_rope: f32) -> Self {
+        let rope = strength.clamp(0.0, 1.0) * max_rope.max(0.0);
         Self {
             stroke: Stroke {
                 raw: vec![start],
@@ -62,21 +66,26 @@ impl StrokeBuilder {
         &self.stroke
     }
 
-    /// Feed a new pointer sample.
-    pub fn add(&mut self, p: Point) {
+    /// Feed a new pointer sample. Returns `true` if the brush moved enough to add a visible point.
+    pub fn add(&mut self, p: Point) -> bool {
         self.stroke.raw.push(p);
         let d = self.brush.dist(&p);
         if d <= self.rope || d < 0.01 {
-            return;
+            return false;
         }
         // Move the brush towards the pointer so the rope is taut.
         let k = (d - self.rope) / d;
-        self.brush = Point::new(
+        let next = Point::new(
             self.brush.x + (p.x - self.brush.x) * k,
             self.brush.y + (p.y - self.brush.y) * k,
             p.t_ms,
         );
+        if self.brush.dist(&next) < 0.75 {
+            return false;
+        }
+        self.brush = next;
         self.stroke.path.push(self.brush);
+        true
     }
 
     /// Finish the stroke. The line is extended to the real pen position so a
