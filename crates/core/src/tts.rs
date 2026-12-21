@@ -12,6 +12,7 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use wana_kana::ConvertJapanese;
 
@@ -127,6 +128,10 @@ impl TtsEngine {
         }
     }
 
+    pub fn is_kokoro(&self) -> bool {
+        matches!(self, Self::Kokoro(_))
+    }
+
     pub fn synthesize(&mut self, text: &str, voice: &str, lang: &str) -> Result<Vec<f32>, String> {
         self.synthesize_streaming(text, voice, lang, |_| {})
     }
@@ -137,20 +142,138 @@ impl TtsEngine {
         text: &str,
         voice: &str,
         lang: &str,
+        on_chunk: F,
+    ) -> Result<Vec<f32>, String>
+    where
+        F: FnMut(&[f32]),
+    {
+        let never = AtomicBool::new(false);
+        self.synthesize_streaming_cancellable(text, voice, lang, 1.0, &never, on_chunk)
+    }
+
+    /// Cancellable synthesis with speed control and anti-cutoff buffering:
+    /// short words/kana (<= 14 chars) decode completely before playback so CPU decode latency
+    /// cannot cause mid-word underruns; longer sentences stream smoothly chunk-by-chunk.
+    pub fn synthesize_streaming_cancellable<F>(
+        &mut self,
+        text: &str,
+        voice: &str,
+        lang: &str,
+        speed: f32,
+        cancel: &AtomicBool,
         mut on_chunk: F,
     ) -> Result<Vec<f32>, String>
     where
         F: FnMut(&[f32]),
     {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
         match self {
-            Self::Libra(l) => l.synthesize_streaming(text, voice, lang, on_chunk),
+            Self::Libra(l) => {
+                let stream_chunks = text.trim().chars().count() > 14;
+                l.synthesize_streaming_cancellable(
+                    text,
+                    voice,
+                    lang,
+                    stream_chunks,
+                    cancel,
+                    on_chunk,
+                )
+            }
             Self::Kokoro(k) => {
-                let pcm = k.synthesize(text, voice, 0.95)?;
-                on_chunk(&pcm);
-                Ok(pcm)
+                let raw = k.synthesize(text, voice, (0.95 * speed).clamp(0.55, 1.6))?;
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Cancelled".into());
+                }
+                let clean = postprocess_pcm(&raw);
+                on_chunk(&clean);
+                Ok(clean)
             }
         }
     }
+}
+
+/// Returns `true` if `path` resolves to a Kokoro-82M model (and not Libra-TTS).
+pub fn path_is_kokoro(path: &Path) -> bool {
+    libra_tts::resolve_libra_dir(path).is_err() && resolve_tts_files(path).is_ok()
+}
+
+/// Trim excessive leading/trailing dead silence, apply a soft 8 ms fade-in & 12 ms fade-out
+/// (preventing clicks), and append 120 ms of clean zero padding so Windows WASAPI never clips
+/// the final syllable of short words.
+pub fn postprocess_pcm(samples: &[f32]) -> Vec<f32> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    const THRESH: f32 = 0.008;
+    let sr = SAMPLE_RATE as usize;
+    let lead_keep = (sr * 30) / 1000;
+    let trail_keep = (sr * 60) / 1000;
+    let wasapi_pad = (sr * 120) / 1000;
+
+    let first = samples.iter().position(|s| s.abs() >= THRESH);
+    let last = samples.iter().rposition(|s| s.abs() >= THRESH);
+    let (start, end) = match (first, last) {
+        (Some(f), Some(l)) if l >= f => (
+            f.saturating_sub(lead_keep),
+            (l + 1 + trail_keep).min(samples.len()),
+        ),
+        _ => (0, samples.len()),
+    };
+
+    let mut out = Vec::with_capacity((end - start) + wasapi_pad);
+    out.extend_from_slice(&samples[start..end]);
+
+    let fade_in = ((sr * 8) / 1000).min(out.len());
+    for (i, s) in out.iter_mut().take(fade_in).enumerate() {
+        *s *= i as f32 / fade_in.max(1) as f32;
+    }
+    let fade_out = ((sr * 12) / 1000).min(out.len());
+    let len = out.len();
+    for i in 0..fade_out {
+        let gain = (fade_out - 1 - i) as f32 / fade_out.max(1) as f32;
+        out[len - fade_out + i] *= gain;
+    }
+
+    out.resize(out.len() + wasapi_pad, 0.0);
+    out
+}
+
+/// Count cached `.pcm16` clips and total bytes in `cache_dir`.
+pub fn cache_stats(cache_dir: &Path) -> (usize, u64) {
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return (0, 0);
+    };
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|s| s.to_str()) == Some("pcm16") {
+            count += 1;
+            bytes += e.metadata().map(|m| m.len()).unwrap_or(0);
+        }
+    }
+    (count, bytes)
+}
+
+/// Delete all `.pcm16` cached audio clips in `cache_dir`.
+pub fn clear_cache(cache_dir: &Path) -> Result<usize, String> {
+    if !cache_dir.is_dir() {
+        return Ok(0);
+    }
+    let entries =
+        std::fs::read_dir(cache_dir).map_err(|e| format!("Cannot read TTS cache folder: {e}"))?;
+    let mut removed = 0usize;
+    for e in entries.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|s| s.to_str()) == Some("pcm16")
+            && std::fs::remove_file(&p).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 /// Default persistent disk audio cache directory (`%APPDATA%\LearnKana\tts_cache` on Windows).
@@ -627,7 +750,24 @@ mod tests {
         for (a, b) in orig.iter().zip(loaded.iter()) {
             assert!((a - b).abs() < 0.001, "{a} vs {b}");
         }
+        assert_eq!(cache_stats(&dir).0, 1);
+        assert_eq!(clear_cache(&dir).unwrap(), 1);
+        assert_eq!(cache_stats(&dir).0, 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn postprocess_trims_silence_fades_and_pads() {
+        let sr = SAMPLE_RATE as usize;
+        let mut raw = vec![0.0f32; sr / 2];
+        raw.extend(std::iter::repeat_n(0.5f32, sr / 10));
+        raw.extend(std::iter::repeat_n(0.0f32, sr / 2));
+
+        let out = postprocess_pcm(&raw);
+        assert!(out.len() < sr / 2, "got {} samples", out.len());
+        assert!(out.len() > sr / 5, "got {} samples", out.len());
+        assert_eq!(out[0], 0.0);
+        assert_eq!(*out.last().unwrap(), 0.0);
     }
 
     #[test]

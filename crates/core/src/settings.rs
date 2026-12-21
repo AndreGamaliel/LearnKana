@@ -63,6 +63,12 @@ pub struct Settings {
     pub tts_voice: String,
     /// Selected TTS language code (default: `ja`; supports all 16 Libra-TTS languages).
     pub tts_lang: String,
+    /// TTS playback speed (`1.0` = normal, `0.75` = slow learner mode).
+    pub tts_speed: f32,
+    /// Automatically warm up `llama-server` in GPU VRAM on startup when configured.
+    pub ai_auto_warm: bool,
+    /// Pass Flash Attention (`-fa on`) + KV cache quantization (`-ctk q8_0 -ctv q8_0`) to `llama-server`.
+    pub ai_fast_vulkan: bool,
 }
 
 impl Default for Settings {
@@ -94,6 +100,9 @@ impl Default for Settings {
             tts_model_path: String::new(),
             tts_voice: "maya".to_string(),
             tts_lang: "ja".to_string(),
+            tts_speed: 1.0,
+            ai_auto_warm: false,
+            ai_fast_vulkan: true,
         }
     }
 }
@@ -104,6 +113,7 @@ impl Settings {
         self.font_scale = self.font_scale.clamp(0.8, 1.6);
         self.brush_size = self.brush_size.clamp(4.0, 60.0);
         self.stabilizer = self.stabilizer.clamp(0.0, 1.0);
+        self.tts_speed = self.tts_speed.clamp(0.6, 1.25);
         if parse_hex(&self.accent).is_none() {
             self.accent = Settings::default().accent;
         }

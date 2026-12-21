@@ -69,6 +69,7 @@ export component WritePage inherits Rectangle {
     callback clear();
     callback check-drawing();
     callback ai-check-drawing();
+    callback ai-stop-drawing();
     callback clear-ai-reply();
     callback mode-changed(int);
     callback prev-kana();
@@ -409,9 +410,11 @@ export component WritePage inherits Rectangle {
                                         clicked => { root.check-drawing(); }
                                     }
                                     PillButton {
-                                        text: root.ai-busy ? "AI..." : "AI Check";
+                                        text: root.ai-busy ? "Stop AI" : "AI Check";
                                         clicked => {
-                                            if (!root.ai-busy) {
+                                            if (root.ai-busy) {
+                                                root.ai-stop-drawing();
+                                            } else {
                                                 root.ai-check-drawing();
                                             }
                                         }

@@ -87,6 +87,11 @@ export component MainWindow inherits Window {
     in-out property <string> tts-model-path;
     in-out property <string> tts-voice: "maya";
     in-out property <string> tts-lang: "ja";
+    in-out property <float> tts-speed: 1.0;
+    in property <bool> tts-is-kokoro: false;
+    in property <int> tts-cache-count: 0;
+    in property <string> tts-prewarm-status;
+    in property <bool> tts-prewarming: false;
     in property <string> ai-status;
     in property <bool> ai-ready: false;
     in property <bool> ai-vision-ready: false;
@@ -99,6 +104,9 @@ export component MainWindow inherits Window {
     in property <string> ai-server-label: "Cold (loads on first ask)";
     in property <int> ai-cache-count: 0;
     in property <bool> ai-reply-cached: false;
+    in property <int> ai-chat-turns: 0;
+    in-out property <bool> ai-auto-warm: false;
+    in-out property <bool> ai-fast-vulkan: true;
     in-out property <string> ai-prompt;
     in property <string> ai-reply;
     callback grammar-check(string);
@@ -117,15 +125,21 @@ export component MainWindow inherits Window {
     callback ai-browse-tts();
     callback tts-select-voice(string);
     callback tts-select-lang(string);
+    callback tts-select-speed(float);
+    callback tts-prewarm-kana();
+    callback tts-clear-cache();
     callback tts-test-voice();
     callback speak-text(string);
     callback ai-auto-detect();
     callback ai-save-config(string, string, string, string, string);
     callback ai-ask(int, string);
+    callback ai-stop();
+    callback ai-regenerate();
     callback ai-clear-reply();
     callback ai-warm-server();
     callback ai-stop-server();
     callback ai-clear-cache();
+    callback ai-options-changed();
     callback open-write-text(string);
 
     // Practice
@@ -519,6 +533,11 @@ export component MainWindow inherits Window {
             tts-path <=> root.tts-model-path;
             tts-voice <=> root.tts-voice;
             tts-lang <=> root.tts-lang;
+            tts-speed <=> root.tts-speed;
+            tts-is-kokoro: root.tts-is-kokoro;
+            tts-cache-count: root.tts-cache-count;
+            tts-prewarm-status: root.tts-prewarm-status;
+            tts-prewarming: root.tts-prewarming;
             status: root.ai-status;
             ready: root.ai-ready;
             vision-ready: root.ai-vision-ready;
@@ -530,6 +549,9 @@ export component MainWindow inherits Window {
             server-label: root.ai-server-label;
             cache-count: root.ai-cache-count;
             reply-cached: root.ai-reply-cached;
+            chat-turns: root.ai-chat-turns;
+            auto-warm <=> root.ai-auto-warm;
+            fast-vulkan <=> root.ai-fast-vulkan;
             prompt <=> root.ai-prompt;
             reply: root.ai-reply;
             scan-folders(m, l) => {
@@ -577,6 +599,15 @@ export component MainWindow inherits Window {
             select-lang(l) => {
                 root.tts-select-lang(l);
             }
+            select-speed(s) => {
+                root.tts-select-speed(s);
+            }
+            prewarm-kana => {
+                root.tts-prewarm-kana();
+            }
+            clear-tts-cache => {
+                root.tts-clear-cache();
+            }
             test-voice => {
                 root.tts-test-voice();
             }
@@ -589,6 +620,12 @@ export component MainWindow inherits Window {
             ask-ai(t, s) => {
                 root.ai-ask(t, s);
             }
+            stop-ai => {
+                root.ai-stop();
+            }
+            regenerate-ai => {
+                root.ai-regenerate();
+            }
             clear-reply => {
                 root.ai-clear-reply();
             }
@@ -600,6 +637,9 @@ export component MainWindow inherits Window {
             }
             clear-cache => {
                 root.ai-clear-cache();
+            }
+            ai-options-changed => {
+                root.ai-options-changed();
             }
         }
 
@@ -683,6 +723,7 @@ export component MainWindow inherits Window {
             clear => { root.clear(); }
             check-drawing => { root.write-check(); }
             ai-check-drawing => { root.write-ai-check(); }
+            ai-stop-drawing => { root.ai-stop(); }
             clear-ai-reply => { root.write-clear-ai(); }
             mode-changed(m) => { root.write-mode-changed(m); }
             prev-kana => { root.write-prev(); }

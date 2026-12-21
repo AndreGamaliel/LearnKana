@@ -26,7 +26,10 @@ use std::{
     num::NonZero,
     path::PathBuf,
     rc::Rc,
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -36,10 +39,20 @@ enum TtsCmd {
         text: String,
         voice: String,
         lang: String,
+        speed: f32,
     },
+    PrewarmKana {
+        voice: String,
+        lang: String,
+    },
+    ClearCache,
 }
 
-fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
+fn spawn_tts_worker(
+    ui_weak: slint::Weak<MainWindow>,
+    cancel_flag: Arc<AtomicBool>,
+    prewarm_stop: Arc<AtomicBool>,
+) -> mpsc::Sender<TtsCmd> {
     let (tx, rx) = mpsc::channel::<TtsCmd>();
     std::thread::spawn(move || {
         let mut engine: Option<TtsEngine> = None;
@@ -57,9 +70,29 @@ fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
             });
         };
 
+        let update_cache_ui = |ui_w: &slint::Weak<MainWindow>, dir: &Option<PathBuf>| {
+            let count = dir.as_deref().map(|d| tts::cache_stats(d).0).unwrap_or(0) as i32;
+            let ui_w = ui_w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_w.upgrade() {
+                    ui.set_tts_cache_count(count);
+                }
+            });
+        };
+
+        let set_prewarm_ui = |ui_w: &slint::Weak<MainWindow>, active: bool, msg: String| {
+            let ui_w = ui_w.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui_w.upgrade() {
+                    ui.set_tts_prewarming(active);
+                    ui.set_tts_prewarm_status(msg.into());
+                }
+            });
+        };
+
         while let Ok(mut cmd) = rx.recv() {
             // Coalesce queued Speak requests so rapid clicks play only the latest utterance,
-            // while still honoring any interleaved Load requests immediately.
+            // while still honoring interleaved Load / ClearCache requests immediately.
             while let Ok(next) = rx.try_recv() {
                 match (&cmd, &next) {
                     (TtsCmd::Load(path_opt), _) => {
@@ -73,14 +106,21 @@ fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
                         });
                         cmd = next;
                     }
-                    (TtsCmd::Speak { .. }, TtsCmd::Speak { .. }) => {
+                    (TtsCmd::ClearCache, _) => {
+                        cache.clear();
+                        if let Some(dir) = &cache_dir {
+                            let _ = tts::clear_cache(dir);
+                        }
+                        update_cache_ui(&ui_weak, &cache_dir);
                         cmd = next;
                     }
-                    (TtsCmd::Speak { .. }, TtsCmd::Load(_)) => {
+                    _ => {
                         cmd = next;
                     }
                 }
             }
+
+            cancel_flag.store(false, Ordering::Relaxed);
 
             match cmd {
                 TtsCmd::Load(path_opt) => {
@@ -93,7 +133,92 @@ fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
                         }
                     });
                 }
-                TtsCmd::Speak { text, voice, lang } => {
+                TtsCmd::ClearCache => {
+                    cache.clear();
+                    if let Some(dir) = &cache_dir {
+                        let _ = tts::clear_cache(dir);
+                    }
+                    update_cache_ui(&ui_weak, &cache_dir);
+                }
+                TtsCmd::PrewarmKana { voice, lang } => {
+                    let Some(tts) = engine.as_mut() else {
+                        set_prewarm_ui(&ui_weak, false, "Load a TTS engine first.".into());
+                        continue;
+                    };
+                    let Some(dir) = &cache_dir else {
+                        set_prewarm_ui(&ui_weak, false, "Cache directory unavailable.".into());
+                        continue;
+                    };
+                    prewarm_stop.store(false, Ordering::Relaxed);
+                    set_prewarm_ui(&ui_weak, true, "Starting 92-kana pre-cache...".into());
+
+                    // 46 basic Hiragana + 46 basic Katakana = 92 clips.
+                    let basic = kana::first_groups(10);
+                    let mut glyphs: Vec<&'static str> = Vec::with_capacity(92);
+                    for k in &basic {
+                        glyphs.push(k.hira);
+                    }
+                    for k in &basic {
+                        glyphs.push(k.kata);
+                    }
+
+                    let engine_tag = tts.engine_tag();
+                    let total = glyphs.len();
+                    let mut done = 0usize;
+                    let mut interrupted = false;
+
+                    for g in glyphs {
+                        if prewarm_stop.load(Ordering::Relaxed)
+                            || cancel_flag.load(Ordering::Relaxed)
+                        {
+                            interrupted = true;
+                            break;
+                        }
+                        if tts::load_cached_pcm(dir, engine_tag, &lang, &voice, g).is_some() {
+                            done += 1;
+                            continue;
+                        }
+                        set_prewarm_ui(
+                            &ui_weak,
+                            true,
+                            format!("Pre-caching kana ({done} / {total}): {g} ..."),
+                        );
+                        match tts.synthesize_streaming_cancellable(
+                            g,
+                            &voice,
+                            &lang,
+                            1.0,
+                            &cancel_flag,
+                            |_| {},
+                        ) {
+                            Ok(pcm) if !pcm.is_empty() => {
+                                tts::save_cached_pcm(dir, engine_tag, &lang, &voice, g, &pcm);
+                                done += 1;
+                                update_cache_ui(&ui_weak, &cache_dir);
+                            }
+                            Err(e) if e == "Cancelled" => {
+                                interrupted = true;
+                                break;
+                            }
+                            _ => {
+                                done += 1;
+                            }
+                        }
+                    }
+
+                    let msg = if interrupted {
+                        format!("Pre-cache paused at {done} / {total} kana.")
+                    } else {
+                        format!("All {total} basic kana cached for instant playback!")
+                    };
+                    set_prewarm_ui(&ui_weak, false, msg);
+                }
+                TtsCmd::Speak {
+                    text,
+                    voice,
+                    lang,
+                    speed,
+                } => {
                     let Some(tts) = engine.as_mut() else {
                         continue;
                     };
@@ -106,28 +231,43 @@ fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
                     }
 
                     let engine_tag = tts.engine_tag();
+                    let is_kokoro = tts.is_kokoro();
+                    let cache_voice = if is_kokoro && (speed - 1.0).abs() > 0.05 {
+                        format!("{voice}@{:.2}", speed)
+                    } else {
+                        voice.clone()
+                    };
                     let key = (
                         engine_tag.to_string(),
                         lang.clone(),
-                        voice.clone(),
+                        cache_voice.clone(),
                         text.clone(),
                     );
                     let cached_pcm = if let Some(cached) = cache.get(&key) {
                         Some(cached.clone())
                     } else if let Some(dir) = &cache_dir {
-                        tts::load_cached_pcm(dir, engine_tag, &lang, &voice, &text).inspect(|pcm| {
-                            if cache.len() >= 128 {
-                                cache.clear();
-                            }
-                            cache.insert(key.clone(), pcm.clone());
-                        })
+                        tts::load_cached_pcm(dir, engine_tag, &lang, &cache_voice, &text).inspect(
+                            |pcm| {
+                                if cache.len() >= 128 {
+                                    cache.clear();
+                                }
+                                cache.insert(key.clone(), pcm.clone());
+                            },
+                        )
                     } else {
                         None
+                    };
+
+                    let playback_speed = if is_kokoro {
+                        1.0
+                    } else {
+                        speed.clamp(0.6, 1.25)
                     };
 
                     if let Some(samples) = cached_pcm {
                         if let Some(p) = &player {
                             p.clear();
+                            p.set_speed(playback_speed);
                             let buf = rodio::buffer::SamplesBuffer::new(
                                 NonZero::new(1).unwrap(),
                                 NonZero::new(tts::SAMPLE_RATE).unwrap(),
@@ -142,40 +282,55 @@ fn spawn_tts_worker(ui_weak: slint::Weak<MainWindow>) -> mpsc::Sender<TtsCmd> {
                     set_speaking(&ui_weak, true);
                     if let Some(p) = &player {
                         p.clear();
+                        p.set_speed(playback_speed);
                     }
                     let player_ref = player.as_ref();
-                    let result = tts.synthesize_streaming(&text, &voice, &lang, |chunk| {
-                        if chunk.is_empty() {
-                            return;
-                        }
-                        if let Some(p) = player_ref {
-                            let buf = rodio::buffer::SamplesBuffer::new(
-                                NonZero::new(1).unwrap(),
-                                NonZero::new(tts::SAMPLE_RATE).unwrap(),
-                                chunk.to_vec(),
-                            );
-                            p.append(buf);
-                            p.play();
-                        }
-                    });
+                    let result = tts.synthesize_streaming_cancellable(
+                        &text,
+                        &voice,
+                        &lang,
+                        speed,
+                        &cancel_flag,
+                        |chunk| {
+                            if chunk.is_empty() || cancel_flag.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            if let Some(p) = player_ref {
+                                let buf = rodio::buffer::SamplesBuffer::new(
+                                    NonZero::new(1).unwrap(),
+                                    NonZero::new(tts::SAMPLE_RATE).unwrap(),
+                                    chunk.to_vec(),
+                                );
+                                p.append(buf);
+                                p.play();
+                            }
+                        },
+                    );
                     set_speaking(&ui_weak, false);
 
                     match result {
-                        Ok(full_pcm) => {
+                        Ok(full_pcm) if !full_pcm.is_empty() => {
                             if let Some(dir) = &cache_dir {
                                 tts::save_cached_pcm(
                                     dir,
                                     engine_tag,
                                     &lang,
-                                    &voice,
+                                    &cache_voice,
                                     &text,
                                     &full_pcm,
                                 );
+                                update_cache_ui(&ui_weak, &cache_dir);
                             }
                             if cache.len() >= 128 {
                                 cache.clear();
                             }
                             cache.insert(key, full_pcm);
+                        }
+                        Ok(_) => {}
+                        Err(e) if e == "Cancelled" => {
+                            if let Some(p) = &player {
+                                p.clear();
+                            }
                         }
                         Err(e) => {
                             eprintln!("TTS error: {e}");
@@ -570,6 +725,40 @@ fn kanji_model() -> ModelRc<KanjiItem> {
     ModelRc::new(VecModel::from(items))
 }
 
+fn sync_tts_engine_ui(ui: &MainWindow, resolved_path: Option<&std::path::Path>) {
+    let is_kokoro = resolved_path.is_some_and(tts::path_is_kokoro);
+    ui.set_tts_is_kokoro(is_kokoro);
+    let cur = ui.get_tts_voice().to_string();
+    if is_kokoro && !cur.starts_with("jf_") {
+        ui.set_tts_voice("jf_alpha".into());
+    } else if !is_kokoro && cur.starts_with("jf_") {
+        ui.set_tts_voice("maya".into());
+    }
+    let count = tts::default_cache_dir()
+        .as_deref()
+        .map(|d| tts::cache_stats(d).0)
+        .unwrap_or(0) as i32;
+    ui.set_tts_cache_count(count);
+}
+
+fn format_chat_transcript(
+    history: &[ai::ChatTurn],
+    live_user: Option<&str>,
+    live_reply: &str,
+) -> String {
+    if history.is_empty() && live_user.is_none() {
+        return live_reply.to_string();
+    }
+    let mut parts: Vec<String> = Vec::new();
+    for t in history {
+        parts.push(format!("You: {}\n\nTutor: {}", t.user, t.assistant));
+    }
+    if let Some(u) = live_user {
+        parts.push(format!("You: {u}\n\nTutor: {live_reply}"));
+    }
+    parts.join("\n\n---\n\n")
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     let canvas = Rc::new(RefCell::new(Canvas::new(CANVAS_SIZE)));
@@ -597,7 +786,13 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_show_reading(settings.show_reading);
     ui.set_show_romaji(settings.show_romaji);
     let onnx_rec: Rc<RefCell<Option<OnnxRecognizer>>> = Rc::new(RefCell::new(None));
-    let tts_tx = Rc::new(spawn_tts_worker(ui.as_weak()));
+    let tts_cancel = Arc::new(AtomicBool::new(false));
+    let tts_prewarm_stop = Arc::new(AtomicBool::new(false));
+    let tts_tx = Rc::new(spawn_tts_worker(
+        ui.as_weak(),
+        tts_cancel.clone(),
+        tts_prewarm_stop.clone(),
+    ));
     let default_settings = Settings::default();
     let initial_models_dir = if !settings.models_dir.trim().is_empty() {
         settings.models_dir.clone()
@@ -639,6 +834,9 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_tts_model_path(initial_tts_path.clone().into());
     ui.set_tts_voice(initial_voice.into());
     ui.set_tts_lang(initial_lang.into());
+    ui.set_tts_speed(settings.tts_speed);
+    ui.set_ai_auto_warm(settings.ai_auto_warm);
+    ui.set_ai_fast_vulkan(settings.ai_fast_vulkan);
 
     let mut startup_status_parts: Vec<String> = Vec::new();
     if !initial_onnx_path.is_empty() {
@@ -661,13 +859,17 @@ fn main() -> Result<(), slint::PlatformError> {
             Ok((resolved, label)) => {
                 ui.set_tts_model_path(resolved.display().to_string().into());
                 ui.set_tts_ready(true);
+                sync_tts_engine_ui(&ui, Some(&resolved));
                 let _ = tts_tx.send(TtsCmd::Load(Some(resolved)));
                 startup_status_parts.push(format!("{label} ready."));
             }
             Err(e) => {
+                sync_tts_engine_ui(&ui, None);
                 startup_status_parts.push(format!("Voice TTS: {e}"));
             }
         }
+    } else {
+        sync_tts_engine_ui(&ui, None);
     }
     if !settings.ai_model_path.is_empty() {
         let (ready, vision_ready, status) =
@@ -732,6 +934,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 tts_model_path: ui.get_tts_model_path().to_string(),
                 tts_voice: ui.get_tts_voice().to_string(),
                 tts_lang: ui.get_tts_lang().to_string(),
+                tts_speed: ui.get_tts_speed(),
+                ai_auto_warm: ui.get_ai_auto_warm(),
+                ai_fast_vulkan: ui.get_ai_fast_vulkan(),
             }
             .sanitized();
             if let Some(p) = &path {
@@ -869,12 +1074,14 @@ fn main() -> Result<(), slint::PlatformError> {
                 };
 
                 let tts_ready = if t.is_empty() {
+                    sync_tts_engine_ui(&ui, None);
                     let _ = tts_tx.send(TtsCmd::Load(None));
                     false
                 } else {
                     match tts::validate_tts_path(std::path::Path::new(&t)) {
                         Ok((resolved, label)) => {
                             ui.set_tts_model_path(resolved.display().to_string().into());
+                            sync_tts_engine_ui(&ui, Some(&resolved));
                             let _ = tts_tx.send(TtsCmd::Load(Some(resolved)));
                             parts.push(format!("{label} ready."));
                             true
@@ -1149,48 +1356,125 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        let (ui_w, tts_tx, save) = (ui.as_weak(), tts_tx.clone(), save.clone());
+        let (ui_w, tts_tx, tts_cancel, save) = (
+            ui.as_weak(),
+            tts_tx.clone(),
+            tts_cancel.clone(),
+            save.clone(),
+        );
         ui.on_tts_select_voice(move |voice| {
             let ui = ui_w.unwrap();
             ui.set_tts_voice(voice.clone());
             save();
             let lang = ui.get_tts_lang().to_string();
+            let speed = ui.get_tts_speed();
+            tts_cancel.store(true, Ordering::Relaxed);
             let _ = tts_tx.send(TtsCmd::Speak {
                 text: libra_tts::sample_greeting(&lang).to_string(),
                 voice: voice.to_string(),
                 lang,
+                speed,
             });
         });
     }
     {
-        let (ui_w, tts_tx, save) = (ui.as_weak(), tts_tx.clone(), save.clone());
+        let (ui_w, tts_tx, tts_cancel, save) = (
+            ui.as_weak(),
+            tts_tx.clone(),
+            tts_cancel.clone(),
+            save.clone(),
+        );
         ui.on_tts_select_lang(move |lang| {
             let ui = ui_w.unwrap();
             ui.set_tts_lang(lang.clone());
             save();
             let voice = ui.get_tts_voice().to_string();
+            let speed = ui.get_tts_speed();
+            tts_cancel.store(true, Ordering::Relaxed);
             let _ = tts_tx.send(TtsCmd::Speak {
                 text: libra_tts::sample_greeting(&lang).to_string(),
                 voice,
                 lang: lang.to_string(),
+                speed,
             });
         });
     }
     {
-        let (ui_w, tts_tx) = (ui.as_weak(), tts_tx.clone());
-        ui.on_tts_test_voice(move || {
+        let (ui_w, tts_tx, tts_cancel, save) = (
+            ui.as_weak(),
+            tts_tx.clone(),
+            tts_cancel.clone(),
+            save.clone(),
+        );
+        ui.on_tts_select_speed(move |speed| {
             let ui = ui_w.unwrap();
+            ui.set_tts_speed(speed);
+            save();
             let voice = ui.get_tts_voice().to_string();
             let lang = ui.get_tts_lang().to_string();
+            tts_cancel.store(true, Ordering::Relaxed);
             let _ = tts_tx.send(TtsCmd::Speak {
                 text: libra_tts::sample_greeting(&lang).to_string(),
                 voice,
                 lang,
+                speed,
             });
         });
     }
     {
-        let (ui_w, tts_tx) = (ui.as_weak(), tts_tx.clone());
+        let (ui_w, tts_tx, tts_cancel, prewarm_stop) = (
+            ui.as_weak(),
+            tts_tx.clone(),
+            tts_cancel.clone(),
+            tts_prewarm_stop.clone(),
+        );
+        ui.on_tts_prewarm_kana(move || {
+            let ui = ui_w.unwrap();
+            if ui.get_tts_prewarming() {
+                prewarm_stop.store(true, Ordering::Relaxed);
+                tts_cancel.store(true, Ordering::Relaxed);
+            } else {
+                prewarm_stop.store(false, Ordering::Relaxed);
+                let _ = tts_tx.send(TtsCmd::PrewarmKana {
+                    voice: ui.get_tts_voice().to_string(),
+                    lang: "ja".to_string(),
+                });
+            }
+        });
+    }
+    {
+        let (ui_w, tts_tx, tts_cancel, prewarm_stop) = (
+            ui.as_weak(),
+            tts_tx.clone(),
+            tts_cancel.clone(),
+            tts_prewarm_stop.clone(),
+        );
+        ui.on_tts_clear_cache(move || {
+            prewarm_stop.store(true, Ordering::Relaxed);
+            tts_cancel.store(true, Ordering::Relaxed);
+            let _ = tts_tx.send(TtsCmd::ClearCache);
+            ui_w.unwrap()
+                .set_tts_prewarm_status("Cleared disk audio cache.".into());
+        });
+    }
+    {
+        let (ui_w, tts_tx, tts_cancel) = (ui.as_weak(), tts_tx.clone(), tts_cancel.clone());
+        ui.on_tts_test_voice(move || {
+            let ui = ui_w.unwrap();
+            let voice = ui.get_tts_voice().to_string();
+            let lang = ui.get_tts_lang().to_string();
+            let speed = ui.get_tts_speed();
+            tts_cancel.store(true, Ordering::Relaxed);
+            let _ = tts_tx.send(TtsCmd::Speak {
+                text: libra_tts::sample_greeting(&lang).to_string(),
+                voice,
+                lang,
+                speed,
+            });
+        });
+    }
+    {
+        let (ui_w, tts_tx, tts_cancel) = (ui.as_weak(), tts_tx.clone(), tts_cancel.clone());
         ui.on_speak_text(move |text| {
             let trimmed = text.trim();
             if trimmed.is_empty() {
@@ -1199,10 +1483,13 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = ui_w.unwrap();
             let voice = ui.get_tts_voice().to_string();
             let lang = ui.get_tts_lang().to_string();
+            let speed = ui.get_tts_speed();
+            tts_cancel.store(true, Ordering::Relaxed);
             let _ = tts_tx.send(TtsCmd::Speak {
                 text: trimmed.to_string(),
                 voice,
                 lang,
+                speed,
             });
         });
     }
@@ -1272,15 +1559,74 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    let active_ai_cancel: Rc<RefCell<Arc<AtomicBool>>> =
+        Rc::new(RefCell::new(Arc::new(AtomicBool::new(false))));
+    let ai_req_seq = Arc::new(AtomicU64::new(0));
+    let ai_history: Arc<Mutex<Vec<ai::ChatTurn>>> = Arc::new(Mutex::new(Vec::new()));
+    let ai_last_req: Rc<RefCell<Option<(AiTask, String)>>> = Rc::new(RefCell::new(None));
+
     {
-        let ui_w = ui.as_weak();
+        let (ui_w, history, last_req) = (ui.as_weak(), ai_history.clone(), ai_last_req.clone());
         ui.on_ai_clear_reply(move || {
             let ui = ui_w.unwrap();
+            if let Ok(mut h) = history.lock() {
+                h.clear();
+            }
+            *last_req.borrow_mut() = None;
             ui.set_ai_reply("".into());
             ui.set_ai_reply_cached(false);
+            ui.set_ai_chat_turns(0);
+        });
+    }
+    {
+        let (ui_w, active_cancel) = (ui.as_weak(), active_ai_cancel.clone());
+        ui.on_ai_stop(move || {
+            active_cancel.borrow().store(true, Ordering::Relaxed);
+            if let Some(ui) = ui_w.upgrade() {
+                ui.set_ai_status("Stopping generation...".into());
+            }
+        });
+    }
+    {
+        let (ui_w, save) = (ui.as_weak(), save.clone());
+        ui.on_ai_options_changed(move || {
+            let ui = ui_w.unwrap();
+            save();
+            if ai::server_status().running {
+                ai::shutdown_server();
+                ui.set_ai_status(
+                    "Saved AI options (VRAM server will apply on next prompt).".into(),
+                );
+                refresh_ai_runtime(&ui);
+            }
         });
     }
     refresh_ai_runtime(&ui);
+
+    // Optional startup auto-warm into GPU VRAM.
+    if settings.ai_auto_warm && ui.get_ai_ready() {
+        let model = ui.get_ai_model_path().to_string();
+        let runner = ui.get_ai_runner_path().to_string();
+        let mmproj = ui.get_ai_mmproj_path().to_string();
+        let fast_vk = ui.get_ai_fast_vulkan();
+        if ai::resolve_server_runner(&runner).is_some() {
+            let ui_done = ui.as_weak();
+            std::thread::spawn(move || {
+                let res = ai::warm_up_server(&model, &runner, &mmproj, fast_vk);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_done.upgrade() {
+                        if let Ok(st) = res {
+                            ui.set_ai_status(
+                                format!("Auto-warmed {} in GPU VRAM.", st.model_name).into(),
+                            );
+                        }
+                        refresh_ai_runtime(&ui);
+                    }
+                });
+            });
+        }
+    }
+
     {
         let ui_w = ui.as_weak();
         ui.on_ai_warm_server(move || {
@@ -1288,11 +1634,12 @@ fn main() -> Result<(), slint::PlatformError> {
             let model = ui.get_ai_model_path().to_string();
             let runner = ui.get_ai_runner_path().to_string();
             let mmproj = ui.get_ai_mmproj_path().to_string();
+            let fast_vk = ui.get_ai_fast_vulkan();
             ui.set_ai_busy(true);
             ui.set_ai_status("Loading model into GPU VRAM...".into());
             let ui_done = ui.as_weak();
             std::thread::spawn(move || {
-                let res = ai::warm_up_server(&model, &runner, &mmproj);
+                let res = ai::warm_up_server(&model, &runner, &mmproj, fast_vk);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_done.upgrade() {
                         ui.set_ai_busy(false);
@@ -1334,52 +1681,152 @@ fn main() -> Result<(), slint::PlatformError> {
             refresh_ai_runtime(&ui);
         });
     }
-    {
-        let ui_w = ui.as_weak();
-        ui.on_ai_ask(move |task_idx, sentence| {
-            let ui = ui_w.unwrap();
+
+    let run_ai_ask: Rc<dyn Fn(AiTask, String, bool)> = {
+        let (ui_w, active_cancel, req_seq, history, last_req) = (
+            ui.as_weak(),
+            active_ai_cancel.clone(),
+            ai_req_seq.clone(),
+            ai_history.clone(),
+            ai_last_req.clone(),
+        );
+        Rc::new(move |task: AiTask, sentence: String, bypass_cache: bool| {
+            let Some(ui) = ui_w.upgrade() else { return };
+            let trimmed = sentence.trim().to_string();
+            if trimmed.is_empty() {
+                ui.set_ai_reply("Enter a Japanese sentence or question first.".into());
+                return;
+            }
+            active_cancel.borrow().store(true, Ordering::Relaxed);
+            let my_cancel = Arc::new(AtomicBool::new(false));
+            *active_cancel.borrow_mut() = my_cancel.clone();
+            let my_id = req_seq.fetch_add(1, Ordering::Relaxed) + 1;
+
+            let hist_snapshot = {
+                let mut h = history.lock().unwrap_or_else(|e| e.into_inner());
+                let is_followup = task == AiTask::AskFree && !h.is_empty() && !bypass_cache;
+                if !is_followup {
+                    h.clear();
+                    ui.set_ai_chat_turns(0);
+                }
+                h.clone()
+            };
+            *last_req.borrow_mut() = Some((task, trimmed.clone()));
+
             let model = ui.get_ai_model_path().to_string();
             let runner = ui.get_ai_runner_path().to_string();
             let mmproj = ui.get_ai_mmproj_path().to_string();
-            let task = match task_idx {
-                1 => AiTask::FixMistakes,
-                2 => AiTask::MakePolite,
-                3 => AiTask::AskFree,
-                4 => AiTask::ExplainWord,
-                _ => AiTask::Explain,
-            };
+            let fast_vk = ui.get_ai_fast_vulkan();
+
             ui.set_ai_busy(true);
             ui.set_ai_reply_cached(false);
-            ui.set_ai_reply("Checking cache / local model...".into());
+            let initial_msg = if bypass_cache {
+                "Regenerating fresh reply...".to_string()
+            } else {
+                "Checking cache / local model...".to_string()
+            };
+            ui.set_ai_reply(
+                if hist_snapshot.is_empty() {
+                    initial_msg
+                } else {
+                    format_chat_transcript(&hist_snapshot, Some(&trimmed), &initial_msg)
+                }
+                .into(),
+            );
+
             let ui_reply = ui.as_weak();
-            let sentence = sentence.to_string();
+            let seq_chk = req_seq.clone();
+            let hist_update = history.clone();
+            let hist_for_thread = hist_snapshot.clone();
+            let user_for_thread = trimmed.clone();
             std::thread::spawn(move || {
                 let ui_stream = ui_reply.clone();
+                let seq_stream = seq_chk.clone();
+                let hist_stream = hist_for_thread.clone();
+                let user_stream = user_for_thread.clone();
                 let mut on_update = |partial: &str| {
-                    let text = partial.to_string();
+                    if seq_stream.load(Ordering::Relaxed) != my_id {
+                        return;
+                    }
+                    let formatted = if hist_stream.is_empty() {
+                        partial.to_string()
+                    } else {
+                        format_chat_transcript(&hist_stream, Some(&user_stream), partial)
+                    };
                     let w = ui_stream.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(ui) = w.upgrade() {
-                            ui.set_ai_reply(text.into());
+                            ui.set_ai_reply(formatted.into());
                         }
                     });
                 };
-                let res = ai::run_local_ai_streaming(
-                    &model,
-                    &runner,
-                    &mmproj,
-                    task,
-                    &sentence,
-                    None,
+                let res = ai::run_local_ai_request(
+                    &ai::AiRequest {
+                        model_path: &model,
+                        runner_path: &runner,
+                        mmproj_path: &mmproj,
+                        task,
+                        sentence: &user_for_thread,
+                        image_path: None,
+                        history: &hist_for_thread,
+                        bypass_cache,
+                        fast_vulkan: fast_vk,
+                        cancel: Some(&my_cancel),
+                    },
                     &mut on_update,
                 );
                 let _ = slint::invoke_from_event_loop(move || {
+                    if seq_chk.load(Ordering::Relaxed) != my_id {
+                        return;
+                    }
                     if let Some(ui) = ui_reply.upgrade() {
                         ui.set_ai_busy(false);
                         match res {
                             Ok(ans) => {
-                                ui.set_ai_reply_cached(ans.from_cache);
-                                ui.set_ai_reply(ans.text.into());
+                                if ans.cancelled {
+                                    let shown = if ans.text.is_empty() {
+                                        "Stopped.".to_string()
+                                    } else {
+                                        format!("{} [Stopped]", ans.text)
+                                    };
+                                    let formatted = if hist_for_thread.is_empty() {
+                                        shown
+                                    } else {
+                                        format_chat_transcript(
+                                            &hist_for_thread,
+                                            Some(&user_for_thread),
+                                            &shown,
+                                        )
+                                    };
+                                    ui.set_ai_reply_cached(false);
+                                    ui.set_ai_reply(formatted.into());
+                                } else {
+                                    let (turns, display) = {
+                                        let mut h = hist_update
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner());
+                                        h.push(ai::ChatTurn {
+                                            user: user_for_thread.clone(),
+                                            assistant: ans.text.clone(),
+                                        });
+                                        while h.len() > 6 {
+                                            h.remove(0);
+                                        }
+                                        let turns = h.len() as i32;
+                                        let display = if turns > 1 {
+                                            format_chat_transcript(&h, None, "")
+                                        } else {
+                                            ans.text.clone()
+                                        };
+                                        (turns, display)
+                                    };
+                                    ui.set_ai_chat_turns(turns);
+                                    ui.set_ai_reply_cached(ans.from_cache);
+                                    ui.set_ai_reply(display.into());
+                                    if task == AiTask::AskFree {
+                                        ui.set_ai_prompt("".into());
+                                    }
+                                }
                             }
                             Err(e) => {
                                 ui.set_ai_reply_cached(false);
@@ -1390,6 +1837,28 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        })
+    };
+    {
+        let run = run_ai_ask.clone();
+        ui.on_ai_ask(move |task_idx, sentence| {
+            let task = match task_idx {
+                1 => AiTask::FixMistakes,
+                2 => AiTask::MakePolite,
+                3 => AiTask::AskFree,
+                4 => AiTask::ExplainWord,
+                _ => AiTask::Explain,
+            };
+            run(task, sentence.to_string(), false);
+        });
+    }
+    {
+        let (run, last_req) = (run_ai_ask.clone(), ai_last_req.clone());
+        ui.on_ai_regenerate(move || {
+            let prev = last_req.borrow().clone();
+            if let Some((task, prompt)) = prev {
+                run(task, prompt, true);
+            }
         });
     }
 
@@ -2174,7 +2643,13 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     {
-        let (ui_w, canvas, check) = (ui.as_weak(), canvas.clone(), run_offline_write_check.clone());
+        let (ui_w, canvas, check, active_cancel, req_seq) = (
+            ui.as_weak(),
+            canvas.clone(),
+            run_offline_write_check.clone(),
+            active_ai_cancel.clone(),
+            ai_req_seq.clone(),
+        );
         ui.on_write_ai_check(move || {
             let ui = ui_w.unwrap();
             let (has_ink, context) = check();
@@ -2182,9 +2657,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_write_ai_reply("Draw on the canvas first, then click AI Check.".into());
                 return;
             }
+            active_cancel.borrow().store(true, Ordering::Relaxed);
+            let my_cancel = Arc::new(AtomicBool::new(false));
+            *active_cancel.borrow_mut() = my_cancel.clone();
+            let my_id = req_seq.fetch_add(1, Ordering::Relaxed) + 1;
+
             let model = ui.get_ai_model_path().to_string();
             let runner = ui.get_ai_runner_path().to_string();
             let mmproj = ui.get_ai_mmproj_path().to_string();
+            let fast_vk = ui.get_ai_fast_vulkan();
 
             // Export white-paper PNG when Vision mmproj is configured.
             let png_path: Option<PathBuf> = if !mmproj.trim().is_empty() && has_ink {
@@ -2210,9 +2691,14 @@ fn main() -> Result<(), slint::PlatformError> {
             });
 
             let ui_reply = ui.as_weak();
+            let seq_chk = req_seq.clone();
             std::thread::spawn(move || {
                 let ui_stream = ui_reply.clone();
+                let seq_stream = seq_chk.clone();
                 let mut on_update = |partial: &str| {
+                    if seq_stream.load(Ordering::Relaxed) != my_id {
+                        return;
+                    }
                     let text = partial.to_string();
                     let w = ui_stream.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -2221,23 +2707,39 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     });
                 };
-                let res = ai::run_local_ai_streaming(
-                    &model,
-                    &runner,
-                    &mmproj,
-                    AiTask::ReviewWriting,
-                    &context,
-                    png_path.as_deref(),
+                let res = ai::run_local_ai_request(
+                    &ai::AiRequest {
+                        model_path: &model,
+                        runner_path: &runner,
+                        mmproj_path: &mmproj,
+                        task: AiTask::ReviewWriting,
+                        sentence: &context,
+                        image_path: png_path.as_deref(),
+                        history: &[],
+                        bypass_cache: false,
+                        fast_vulkan: fast_vk,
+                        cancel: Some(&my_cancel),
+                    },
                     &mut on_update,
                 );
                 if let Some(p) = &png_path {
                     let _ = std::fs::remove_file(p);
                 }
                 let text = match res {
+                    Ok(ans) if ans.cancelled => {
+                        if ans.text.is_empty() {
+                            "Stopped.".to_string()
+                        } else {
+                            format!("{} [Stopped]", ans.text)
+                        }
+                    }
                     Ok(ans) => ans.text,
                     Err(e) => e,
                 };
                 let _ = slint::invoke_from_event_loop(move || {
+                    if seq_chk.load(Ordering::Relaxed) != my_id {
+                        return;
+                    }
                     if let Some(ui) = ui_reply.upgrade() {
                         ui.set_write_ai_busy(false);
                         ui.set_write_ai_reply(text.into());
@@ -2315,6 +2817,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let res = ui.run();
+    tts_prewarm_stop.store(true, Ordering::Relaxed);
+    tts_cancel.store(true, Ordering::Relaxed);
     ai::shutdown_server();
     res
 }

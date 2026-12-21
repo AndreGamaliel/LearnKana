@@ -13,12 +13,14 @@ use serde::Deserialize;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use tokenizers::{EncodeOptions, Tokenizer};
 
 /// Libra-TTS outputs 24 kHz mono PCM float32 audio.
 pub const SAMPLE_RATE: u32 = 24_000;
-const FIRST_DECODER_CHUNK: usize = 4;
+/// Larger initial chunk (~0.64 s) keeps audio playback ahead of CPU decode on sentences.
+const FIRST_DECODER_CHUNK: usize = 8;
 const DECODER_CHUNK: usize = 8;
 
 /// All 8 voices in Libra-TTS (default: `maya`).
@@ -582,17 +584,35 @@ impl LibraTts {
 
     /// Synthesize text in any of the 16 languages and 8 voices into 24 kHz mono f32 PCM.
     pub fn synthesize(&mut self, text: &str, voice: &str, lang: &str) -> Result<Vec<f32>, String> {
-        self.synthesize_streaming(text, voice, lang, |_| {})
+        let never = AtomicBool::new(false);
+        self.synthesize_streaming_cancellable(text, voice, lang, false, &never, |_| {})
     }
 
-    /// Synthesize while streaming decoded audio chunks to `on_chunk` as frames arrive
-    /// (first chunk after 4 frames = ~0.32 s of speech, then every 8 frames) so playback starts
-    /// much sooner than waiting for EOS. Returns the full concatenated PCM for disk caching.
+    /// Synthesize while streaming decoded audio chunks to `on_chunk` as frames arrive.
     pub fn synthesize_streaming<F>(
         &mut self,
         text: &str,
         voice: &str,
         lang: &str,
+        on_chunk: F,
+    ) -> Result<Vec<f32>, String>
+    where
+        F: FnMut(&[f32]),
+    {
+        let never = AtomicBool::new(false);
+        self.synthesize_streaming_cancellable(text, voice, lang, true, &never, on_chunk)
+    }
+
+    /// Cancellable synthesis. When `stream_chunks` is `false` (recommended for short kana &
+    /// single words <= 14 chars), decodes the full utterance before playback so CPU decode
+    /// latency can never cause a mid-word audio underrun gap.
+    pub fn synthesize_streaming_cancellable<F>(
+        &mut self,
+        text: &str,
+        voice: &str,
+        lang: &str,
+        stream_chunks: bool,
+        cancel: &AtomicBool,
         mut on_chunk: F,
     ) -> Result<Vec<f32>, String>
     where
@@ -604,8 +624,9 @@ impl LibraTts {
         }
         let (prompt, cps) = self.build_prompt(trimmed, voice, lang)?;
         let char_count = trimmed.chars().count().max(1) as f32;
-        let est_frames = ((char_count / cps.max(1.0)) * self.cfg.frame_rate * 3.0 + 30.0)
-            .clamp(36.0, self.cfg.max_frames.min(400) as f32) as usize;
+        // Generous frame budget so slow/expressive pronunciations never get cut off mid-word.
+        let est_frames = ((char_count / cps.max(1.0)) * self.cfg.frame_rate * 3.5 + 48.0)
+            .clamp(48.0, self.cfg.max_frames.min(480) as f32) as usize;
 
         let t = &self.cfg.talker;
         let kv_shape = [t.layers, 1usize, t.kv_heads, 0usize, t.head_dim];
@@ -616,6 +637,9 @@ impl LibraTts {
             .map_err(|e| format!("talker kv error: {e}"))?
             .into_dyn();
 
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
         let (mut h, mut lg, mut k, mut v) = self.run_talker(Some(&prompt), None, k0, v0)?;
         let mut seen = vec![false; lg.len()];
         let mut pending: Vec<Vec<i64>> = Vec::with_capacity(DECODER_CHUNK);
@@ -630,6 +654,9 @@ impl LibraTts {
         let seed: u32 = 0;
 
         for f in 0..est_frames {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("Cancelled".into());
+            }
             let proc = first_code(&lg, &seen, f, s, eos, suppressed);
             let c0 = sample_gumbel(&proc, seed, f as u32, 0);
             if c0 == eos {
@@ -652,7 +679,9 @@ impl LibraTts {
                 pending.clear();
                 first_chunk_sent = true;
                 if !wave.is_empty() {
-                    on_chunk(&wave);
+                    if stream_chunks {
+                        on_chunk(&wave);
+                    }
                     full_wave.extend_from_slice(&wave);
                 }
             }
@@ -666,15 +695,33 @@ impl LibraTts {
             }
         }
 
+        if cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
         if !pending.is_empty() {
             let wave = self.decode_chunk(&pending, decoded_frames, &mut dec_states)?;
             if !wave.is_empty() {
-                on_chunk(&wave);
+                if stream_chunks {
+                    on_chunk(&wave);
+                }
                 full_wave.extend_from_slice(&wave);
             }
         }
 
-        Ok(full_wave)
+        // For non-streamed short words/kana, post-process and emit as one smooth buffer.
+        if !stream_chunks && !full_wave.is_empty() {
+            let clean = crate::tts::postprocess_pcm(&full_wave);
+            on_chunk(&clean);
+            return Ok(clean);
+        }
+
+        // Append a tiny silence tail so Windows WASAPI never clips the final syllable.
+        if stream_chunks && !full_wave.is_empty() {
+            let tail = vec![0.0f32; (SAMPLE_RATE as usize * 120) / 1000];
+            on_chunk(&tail);
+        }
+
+        Ok(crate::tts::postprocess_pcm(&full_wave))
     }
 }
 

@@ -9,8 +9,8 @@ Project: **LearnKana**, an offline native Japanese learning app (Rust + Slint, G
   - `dictionary` (SQLite FTS5 `dictionary.db` or starter TOML fallback + `wana_kana`) and `grammar` (offline rules + romaji normalization).
   - `canvas` & `stroke`: separated `committed` + `active_layer` with cropped dirty-rect GPU overlay (~40 KB per move instead of 4 MB full sheet), mode-scaled stabilizer rope (`90 px` Single / `42 px` Word / `16 px` Sheet), and Catmull-Rom smoothing.
   - `checker` & `onnx_ocr`: lenient readability checker (`fontdue` + Chamfer fallback) + native `ort` integration for `LT8/japanese-handwriting-onnx` (3,082 Kana + Kanji classes, CPU ~3 ms) feeding top-3 OCR candidates into Qwen.
-  - `ai`: GGUF validation, persistent loopback `llama-server` worker (`127.0.0.1`, `-ngl 99`, `--cache-reuse 256`, clean shutdown on exit & model switch) with live SSE token streaming into Local AI & Write → AI Check, persistent disk+memory reply cache (`%APPDATA%\LearnKana\ai_cache.json`, 300-entry cap), `llama-cli.exe` / `llama-mtmd-cli.exe` fallback, and recursive folder scanner (`scan_local_models`) preferring `llama-server.exe`.
-  - `libra_tts` & `tts`: native Rust `Ekam/Libra-TTS` (Apache-2.0, 16 languages, 8 voices, default `ja` · `maya`) with chunked streaming decode (starts speaking after first 4 frames), physical-core thread scaling, persistent disk PCM cache (`%APPDATA%\LearnKana\tts_cache`), plus `Kokoro-82M` fast CPU fallback and `rodio` playback.
+  - `ai`: GGUF validation, persistent loopback `llama-server` worker (`127.0.0.1`, `-ngl 99`, `--cache-reuse 256`, optional Fast Vulkan `-fa on -ctk q8_0 -ctv q8_0` with safe fallback, optional startup auto-warm, clean exit & model-switch shutdown), live SSE token streaming with instant Stop/Cancel & overlap guard, multi-turn follow-up chat (up to 6 turns), persistent disk+memory reply cache (`%APPDATA%\LearnKana\ai_cache.json`) with Regenerate bypass, `llama-cli` fallback, and recursive folder scanner.
+  - `libra_tts` & `tts`: native Rust `Ekam/Libra-TTS` (16 languages, 8 voices) + `Kokoro-82M` fallback with anti-cutoff buffering (short words <= 14 chars decode fully before playback; longer sentences stream with 8-frame first chunk), generous frame budget, mid-synthesis cancellation, silence trimming + 8/12 ms fade-in/out + 120 ms WASAPI tail pad, Normal (1.0×) / Slow (0.75×) learner speed toggle, 92-kana background pre-warmer, engine-aware voice picker, and disk PCM cache count/clear.
 - **UI (`crates/app/ui`):** 12-page sidebar app — **Home**, **Lessons**, **Kana**, **Words**, **Sentences**, **Dictionary**, **Grammar**, **Local AI** (folder scanner + 1-click selectors for LLM, runner, OCR, TTS, Vision mmproj + 16-language / 8-voice picker), **Practice**, **Write** (3 modes: `Single Char`, `Word / Sentence`, `All-Kana Sheet` with pen-safe `PenSafeScroll` / `PenScrollBar`, active-stroke overlay, pen cursor ring, brush/stabilizer controls), **Kanji**, **Settings**.
 - **Local external models (outside git repo — never commit):**
   - `C:\Models\Qwen3.5-4B-Q8_0.gguf`, `C:\Models\Qwen3VL-8B-Instruct-Q4_K_M.gguf`
@@ -19,13 +19,10 @@ Project: **LearnKana**, an offline native Japanese learning app (Rust + Slint, G
   - `C:\Tools\llama-cpp\` (`llama-cli.exe`, `llama-mtmd-cli.exe`, `llama-completion.exe` — Vulkan GPU verified)
 
 ## Performance & Optimization Plan (Next Session)
-1. **Local AI Speed — DONE (verify live on Windows RX 5700 XT):**
-   - Persistent loopback `llama-server.exe` worker (`127.0.0.1`), SSE live token streaming into **Local AI** & **Write → AI Check**, `--cache-reuse 256`, `Warm VRAM` / `Unload VRAM` buttons, and persistent disk reply cache (`ai_cache.json`) with `Clear cache` button.
-   - Optional follow-up after testing on PC: benchmark `--flash-attn on` on RX 5700 XT, or try `Qwen3.5-4B` `Q4_K_M` (~2.6 GB) for ~1.6× higher token/s.
-2. **Libra-TTS Speed (further polish):**
-   - Optional background pre-warmer for the 92 basic Hiragana/Katakana clips into `%APPDATA%\LearnKana\tts_cache` so the whole Kana chart speaks instantly on first click.
-   - Benchmark quantized `talker.onnx` (if available) or static-shape optimization for faster first-chunk latency.
-3. **XP-Pen Drawing Latency (if any remains after testing):**
+1. **Local AI & TTS Polish — DONE (verify live on Windows RX 5700 XT + XP-Pen):**
+   - Local AI: persistent loopback `llama-server.exe` (`127.0.0.1`), SSE streaming, instant **Stop** button + request overlap guard, multi-turn follow-up chat, **Regenerate** (bypass cache), **Auto-warm on startup**, **Fast Vulkan** (`-fa on -ctk q8_0 -ctv q8_0` with safe fallback), `Warm/Unload VRAM`, and `Clear cache`.
+   - TTS: fixed mid-word cutoff (short words <= 14 chars finish decoding before playback, 8-frame initial stream chunk, generous frame budget, 120 ms WASAPI tail pad), mid-synthesis cancellation, silence trim + soft fade, Normal/Slow (`1.0×`/`0.75×`) speed, **Pre-cache 92 Kana**, engine-aware Kokoro/Libra voice picker, and **Clear audio cache**.
+2. **XP-Pen Drawing Latency (if any remains after testing):**
    - Profile live WGPU frame pacing on Windows (`4 ms` timer vs direct frame-driven flush) and verify active-crop overlay feel on All-Kana Sheet.
 
 ## Do next

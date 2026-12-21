@@ -1,6 +1,6 @@
 import { LineEdit } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { PillButton, Card, PenSafeScroll } from "widgets.slint";
+import { PillButton, Card, Toggle, PenSafeScroll } from "widgets.slint";
 
 export struct ModelItem {
     label: string,
@@ -77,6 +77,11 @@ export component AiPage inherits Rectangle {
     in-out property <string> tts-path;
     in-out property <string> tts-voice: "maya";
     in-out property <string> tts-lang: "ja";
+    in-out property <float> tts-speed: 1.0;
+    in property <bool> tts-is-kokoro: false;
+    in property <int> tts-cache-count: 0;
+    in property <string> tts-prewarm-status;
+    in property <bool> tts-prewarming: false;
     in property <string> status;
     in property <bool> ready: false;
     in property <bool> vision-ready: false;
@@ -88,6 +93,9 @@ export component AiPage inherits Rectangle {
     in property <string> server-label: "Cold (loads on first ask)";
     in property <int> cache-count: 0;
     in property <bool> reply-cached: false;
+    in property <int> chat-turns: 0;
+    in-out property <bool> auto-warm: false;
+    in-out property <bool> fast-vulkan: true;
     in-out property <string> prompt;
     in property <string> reply;
 
@@ -107,15 +115,21 @@ export component AiPage inherits Rectangle {
     callback browse-tts();
     callback select-voice(string);
     callback select-lang(string);
+    callback select-speed(float);
+    callback prewarm-kana();
+    callback clear-tts-cache();
     callback test-voice();
     callback auto-detect();
     callback save-config(string, string, string, string, string);
     // 0 = Explain, 1 = Why is this wrong, 2 = Make polite, 3 = Ask free-form
     callback ask-ai(int, string);
+    callback stop-ai();
+    callback regenerate-ai();
     callback clear-reply();
     callback warm-server();
     callback stop-server();
     callback clear-cache();
+    callback ai-options-changed();
 
     PenSafeScroll {
         x: 0px;
@@ -267,17 +281,48 @@ export component AiPage inherits Rectangle {
                             }
                         }
                         PillButton {
-                            text: "Ask tutor";
+                            text: root.chat-turns > 0 ? "Follow up (" + root.chat-turns + ")" : "Ask tutor";
                             clicked => {
                                 if (!root.busy) {
                                     root.ask-ai(3, root.prompt);
                                 }
                             }
                         }
-                        if root.reply != "": PillButton {
-                            text: "Clear";
+                        if root.busy: PillButton {
+                            text: "Stop";
+                            clicked => {
+                                root.stop-ai();
+                            }
+                        }
+                        if !root.busy && root.reply-cached && root.reply != "": PillButton {
+                            text: "Regenerate";
+                            clicked => {
+                                root.regenerate-ai();
+                            }
+                        }
+                        if root.reply != "" || root.chat-turns > 0: PillButton {
+                            text: root.chat-turns > 0 ? "New chat" : "Clear";
                             clicked => {
                                 root.clear-reply();
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 18px;
+                        alignment: start;
+                        Toggle {
+                            text: "Auto-warm on startup";
+                            checked <=> root.auto-warm;
+                            toggled => {
+                                root.ai-options-changed();
+                            }
+                        }
+                        Toggle {
+                            text: "Fast Vulkan (Flash Attn + Q8 KV)";
+                            checked <=> root.fast-vulkan;
+                            toggled => {
+                                root.ai-options-changed();
                             }
                         }
                     }
@@ -550,12 +595,12 @@ export component AiPage inherits Rectangle {
                             }
                         }
                         Text {
-                            text: "Libra-TTS streams chunks as they generate and caches clips to disk for instant replay. Switch to Kokoro-82M above for ~150 ms uncached speech.";
+                            text: "Short words decode completely before playing (no mid-word cutoffs), long sentences stream live, and clips are trimmed & cached to disk for instant replay.";
                             color: Theme.muted;
                             font-size: Theme.fs(12px);
                             wrap: word-wrap;
                         }
-                        HorizontalLayout {
+                        if !root.tts-is-kokoro: HorizontalLayout {
                             spacing: 6px;
                             alignment: start;
                             Text {
@@ -573,7 +618,25 @@ export component AiPage inherits Rectangle {
                                 }
                             }
                         }
-                        HorizontalLayout {
+                        if root.tts-is-kokoro: HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: "Voice:";
+                                color: Theme.muted;
+                                font-size: Theme.fs(12px);
+                                vertical-alignment: center;
+                            }
+                            for v in ["jf_alpha", "jf_gongitsune", "jf_nezumi", "jf_tebukuro"]: PillButton {
+                                text: v == "jf_alpha" ? "Alpha" : (v == "jf_gongitsune" ? "Gongitsune" : (v == "jf_nezumi" ? "Nezumi" : "Tebukuro"));
+                                primary: root.tts-voice == v;
+                                clicked => {
+                                    root.tts-voice = v;
+                                    root.select-voice(v);
+                                }
+                            }
+                        }
+                        if !root.tts-is-kokoro: HorizontalLayout {
                             spacing: 6px;
                             alignment: start;
                             Text {
@@ -591,7 +654,7 @@ export component AiPage inherits Rectangle {
                                 }
                             }
                         }
-                        HorizontalLayout {
+                        if !root.tts-is-kokoro: HorizontalLayout {
                             spacing: 6px;
                             alignment: start;
                             for l in ["it", "pt", "ru", "ar", "hi", "pa", "bn", "ur"]: PillButton {
@@ -602,6 +665,32 @@ export component AiPage inherits Rectangle {
                                     root.select-lang(l);
                                 }
                             }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Text {
+                                text: "Speed:";
+                                color: Theme.muted;
+                                font-size: Theme.fs(12px);
+                                vertical-alignment: center;
+                            }
+                            PillButton {
+                                text: "Normal (1.0×)";
+                                primary: root.tts-speed >= 0.9;
+                                clicked => {
+                                    root.tts-speed = 1.0;
+                                    root.select-speed(1.0);
+                                }
+                            }
+                            PillButton {
+                                text: "Slow (0.75×)";
+                                primary: root.tts-speed < 0.9;
+                                clicked => {
+                                    root.tts-speed = 0.75;
+                                    root.select-speed(0.75);
+                                }
+                            }
                             PillButton {
                                 text: root.tts-speaking ? "Speaking..." : "Test Voice";
                                 primary: true;
@@ -609,6 +698,24 @@ export component AiPage inherits Rectangle {
                                     root.test-voice();
                                 }
                             }
+                            if root.tts-ready: PillButton {
+                                text: root.tts-prewarming ? "Stop Pre-cache" : "Pre-cache 92 Kana";
+                                clicked => {
+                                    root.prewarm-kana();
+                                }
+                            }
+                            if root.tts-cache-count > 0: PillButton {
+                                text: "Clear audio (" + root.tts-cache-count + ")";
+                                clicked => {
+                                    root.clear-tts-cache();
+                                }
+                            }
+                        }
+                        if root.tts-prewarm-status != "": Text {
+                            text: root.tts-prewarm-status;
+                            color: Theme.accent;
+                            font-size: Theme.fs(12px);
+                            wrap: word-wrap;
                         }
                     }
 

@@ -15,7 +15,10 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -662,6 +665,7 @@ struct ServerConfig {
     server_bin: String,
     model_path: String,
     mmproj_path: String,
+    fast_vulkan: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -742,20 +746,40 @@ impl LlamaServerManager {
         self.stop();
         on_status("Loading model into GPU VRAM (first request only — stays warm afterward)...");
 
-        // Try with `--cache-reuse 256` first; if an older llama-server rejects that flag, retry cleanly.
-        match self.spawn_and_wait(cfg, true) {
-            Ok(port) => Ok(port),
-            Err(first_err) => {
-                if first_err.contains("cache-reuse") || first_err.contains("unknown argument") {
-                    self.spawn_and_wait(cfg, false)
-                } else {
-                    Err(first_err)
+        // Try tuned Vulkan flags first (-fa on, KV quant q8_0, --cache-reuse 256); gracefully fall back
+        // if an older llama-server binary does not support one of those flags.
+        let attempts: &[(bool, bool)] = if cfg.fast_vulkan {
+            &[(true, true), (true, false), (false, false)]
+        } else {
+            &[(true, false), (false, false)]
+        };
+        let mut last_err = String::new();
+        for &(use_cache_reuse, use_fast_vk) in attempts {
+            match self.spawn_and_wait(cfg, use_cache_reuse, use_fast_vk) {
+                Ok(port) => return Ok(port),
+                Err(e) => {
+                    let is_flag_err = e.contains("unknown")
+                        || e.contains("invalid argument")
+                        || e.contains("unrecognized")
+                        || e.contains("cache-reuse")
+                        || e.contains("flash-attn")
+                        || e.contains("ctk");
+                    last_err = e;
+                    if !is_flag_err {
+                        break;
+                    }
                 }
             }
         }
+        Err(last_err)
     }
 
-    fn spawn_and_wait(&mut self, cfg: &ServerConfig, use_cache_reuse: bool) -> Result<u16, String> {
+    fn spawn_and_wait(
+        &mut self,
+        cfg: &ServerConfig,
+        use_cache_reuse: bool,
+        use_fast_vulkan: bool,
+    ) -> Result<u16, String> {
         let port = pick_free_loopback_port()?;
         let stderr_buf = Arc::new(Mutex::new(String::new()));
         self.last_stderr = stderr_buf.clone();
@@ -778,6 +802,9 @@ impl LlamaServerManager {
             ]);
         if use_cache_reuse {
             cmd.args(["--cache-reuse", "256"]);
+        }
+        if use_fast_vulkan {
+            cmd.args(["-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0"]);
         }
         if !cfg.mmproj_path.is_empty() {
             cmd.args(["--mmproj", &cfg.mmproj_path]);
@@ -888,6 +915,7 @@ pub fn warm_up_server(
     model_path: &str,
     runner_path: &str,
     mmproj_path: &str,
+    fast_vulkan: bool,
 ) -> Result<ServerStatus, String> {
     let model = model_path.trim();
     if model.is_empty() {
@@ -906,6 +934,7 @@ pub fn warm_up_server(
         server_bin,
         model_path: model.to_string(),
         mmproj_path: mmproj.to_string(),
+        fast_vulkan,
     };
     let mut mgr = global_server()
         .lock()
@@ -1097,14 +1126,24 @@ fn safe_flush_prefix(s: &str, tag: &str) -> usize {
     s.len()
 }
 
+/// One completed user/assistant exchange kept for multi-turn follow-up chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatTurn {
+    pub user: String,
+    pub assistant: String,
+}
+
 /// Stream a chat completion from a running `llama-server` on `127.0.0.1:<port>`.
+/// Returns `(text, cancelled)`.
 fn stream_chat_completion(
     port: u16,
     task: AiTask,
     user_text: &str,
     image_path: Option<&Path>,
+    history: &[ChatTurn],
+    cancel: Option<&AtomicBool>,
     on_update: &mut dyn FnMut(&str),
-) -> Result<String, String> {
+) -> Result<(String, bool), String> {
     let user_content = if let Some(img_path) = image_path {
         let bytes =
             std::fs::read(img_path).map_err(|e| format!("Failed to read canvas PNG: {e}"))?;
@@ -1117,11 +1156,16 @@ fn stream_chat_completion(
         serde_json::Value::String(build_user_message(task, user_text))
     };
 
+    let mut messages = Vec::with_capacity(2 + history.len() * 2);
+    messages.push(serde_json::json!({ "role": "system", "content": SYSTEM_PROMPT }));
+    for turn in history {
+        messages.push(serde_json::json!({ "role": "user", "content": turn.user }));
+        messages.push(serde_json::json!({ "role": "assistant", "content": turn.assistant }));
+    }
+    messages.push(serde_json::json!({ "role": "user", "content": user_content }));
+
     let body = serde_json::json!({
-        "messages": [
-            { "role": "system", "content": SYSTEM_PROMPT },
-            { "role": "user", "content": user_content }
-        ],
+        "messages": messages,
         "stream": true,
         "temperature": 0.3,
         "max_tokens": task.max_tokens(),
@@ -1135,7 +1179,8 @@ fn stream_chat_completion(
         Duration::from_secs(5),
     )
     .map_err(|e| format!("Failed to connect to local llama-server: {e}"))?;
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(120)));
+    // Short read timeout so we can check `cancel` every ~250 ms and abort generation promptly.
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
 
     let req = format!(
@@ -1153,26 +1198,55 @@ fn stream_chat_completion(
         .write_all(req.as_bytes())
         .map_err(|e| format!("Failed to send request to llama-server: {e}"))?;
 
+    let is_cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    let deadline = Instant::now() + Duration::from_secs(120);
+
+    let read_line_cancellable = |r: &mut dyn BufRead, buf: &mut String| -> Result<Option<usize>, String> {
+        loop {
+            if is_cancelled() {
+                return Ok(None);
+            }
+            if Instant::now() >= deadline {
+                return Err("Timed out waiting for local AI response.".into());
+            }
+            match r.read_line(buf) {
+                Ok(n) => return Ok(Some(n)),
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        || e.kind() == io::ErrorKind::TimedOut =>
+                {
+                    continue;
+                }
+                Err(e) => return Err(format!("Stream read error: {e}")),
+            }
+        }
+    };
+
     let mut reader = BufReader::new(stream);
     let mut status_line = String::new();
-    reader
-        .read_line(&mut status_line)
-        .map_err(|e| format!("Failed to read llama-server status: {e}"))?;
+    match read_line_cancellable(&mut reader, &mut status_line)? {
+        None => return Ok((String::new(), true)),
+        Some(0) => return Err("llama-server closed connection before status.".into()),
+        Some(_) => {}
+    }
     let status_ok =
         status_line.starts_with("HTTP/1.1 200") || status_line.starts_with("HTTP/1.0 200");
 
     let mut is_chunked = false;
     loop {
         let mut hdr = String::new();
-        let n = reader
-            .read_line(&mut hdr)
-            .map_err(|e| format!("Failed to read llama-server headers: {e}"))?;
-        if n == 0 || hdr == "\r\n" || hdr == "\n" {
-            break;
-        }
-        let lower = hdr.to_ascii_lowercase();
-        if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
-            is_chunked = true;
+        match read_line_cancellable(&mut reader, &mut hdr)? {
+            None => return Ok((String::new(), true)),
+            Some(0) => break,
+            Some(_) => {
+                if hdr == "\r\n" || hdr == "\n" {
+                    break;
+                }
+                let lower = hdr.to_ascii_lowercase();
+                if lower.starts_with("transfer-encoding:") && lower.contains("chunked") {
+                    is_chunked = true;
+                }
+            }
         }
     }
 
@@ -1187,14 +1261,16 @@ fn stream_chat_completion(
     }
 
     let mut filter = ThinkFilter::new();
+    let mut was_cancelled = false;
     let mut read_sse = |sse_reader: &mut dyn BufRead| -> Result<(), String> {
         let mut line = String::new();
         let mut last_emit = Instant::now() - Duration::from_millis(100);
         loop {
             line.clear();
-            let n = sse_reader
-                .read_line(&mut line)
-                .map_err(|e| format!("Stream read error: {e}"))?;
+            let Some(n) = read_line_cancellable(sse_reader, &mut line)? else {
+                was_cancelled = true;
+                break;
+            };
             if n == 0 {
                 break;
             }
@@ -1232,11 +1308,14 @@ fn stream_chat_completion(
     }
 
     let final_text = clean_llama_output(&filter.finish());
+    if was_cancelled {
+        return Ok((final_text, true));
+    }
     if final_text.is_empty() {
         Err("Model returned empty output.".into())
     } else {
         on_update(&final_text);
-        Ok(final_text)
+        Ok((final_text, false))
     }
 }
 
@@ -1275,6 +1354,21 @@ pub struct AiReply {
     pub text: String,
     pub from_cache: bool,
     pub used_server: bool,
+    pub cancelled: bool,
+}
+
+/// Parameters for a streaming local AI request.
+pub struct AiRequest<'a> {
+    pub model_path: &'a str,
+    pub runner_path: &'a str,
+    pub mmproj_path: &'a str,
+    pub task: AiTask,
+    pub sentence: &'a str,
+    pub image_path: Option<&'a Path>,
+    pub history: &'a [ChatTurn],
+    pub bypass_cache: bool,
+    pub fast_vulkan: bool,
+    pub cancel: Option<&'a AtomicBool>,
 }
 
 /// Run the local GGUF model (uses reply cache + persistent `llama-server` streaming if available,
@@ -1311,10 +1405,6 @@ pub fn run_local_ai_with_image(
     .map(|r| r.text)
 }
 
-/// Stream a local AI reply:
-/// 1. Checks the local disk/memory cache first (for text-only prompts) -> instant (<1 ms).
-/// 2. If `llama-server` is available, keeps the model warm in GPU VRAM and streams SSE tokens live.
-/// 3. Otherwise falls back to one-shot `llama-cli` / `llama-mtmd-cli`.
 pub fn run_local_ai_streaming(
     model_path: &str,
     runner_path: &str,
@@ -1324,11 +1414,34 @@ pub fn run_local_ai_streaming(
     image_path: Option<&Path>,
     on_update: &mut dyn FnMut(&str),
 ) -> Result<AiReply, String> {
-    let sentence = sentence.trim();
-    if sentence.is_empty() && image_path.is_none() {
+    run_local_ai_request(
+        &AiRequest {
+            model_path,
+            runner_path,
+            mmproj_path,
+            task,
+            sentence,
+            image_path,
+            history: &[],
+            bypass_cache: false,
+            fast_vulkan: true,
+            cancel: None,
+        },
+        on_update,
+    )
+}
+
+/// Stream a local AI reply with optional multi-turn chat history, cache bypass (Regenerate),
+/// Vulkan tuning flags, and instant cancellation.
+pub fn run_local_ai_request(
+    req: &AiRequest<'_>,
+    on_update: &mut dyn FnMut(&str),
+) -> Result<AiReply, String> {
+    let sentence = req.sentence.trim();
+    if sentence.is_empty() && req.image_path.is_none() {
         return Err("Enter a Japanese sentence or draw on the canvas first.".into());
     }
-    let model = model_path.trim();
+    let model = req.model_path.trim();
     if model.is_empty() {
         return Err(
             "No GGUF model configured yet. Open the Local AI tab to select a .gguf model (see PC_SETUP.md)."
@@ -1337,33 +1450,36 @@ pub fn run_local_ai_streaming(
     }
     validate_gguf(Path::new(model))?;
 
-    let mmproj = mmproj_path.trim();
-    let use_vision = !mmproj.is_empty() && image_path.is_some();
+    let mmproj = req.mmproj_path.trim();
+    let use_vision = !mmproj.is_empty() && req.image_path.is_some();
     if use_vision {
         validate_gguf(Path::new(mmproj))?;
     }
 
-    // 1. Check reply cache for text-only requests (instant!).
-    let cache_key = if image_path.is_none() {
-        Some(AiCache::make_key(model, task, sentence))
+    // 1. Check reply cache for single-turn text requests unless Regenerate (`bypass_cache`) was clicked.
+    let cache_key = if req.image_path.is_none() && req.history.is_empty() {
+        Some(AiCache::make_key(model, req.task, sentence))
     } else {
         None
     };
-    if let Some(key) = &cache_key {
-        if let Ok(cache) = global_cache().lock() {
-            if let Some(hit) = cache.get(key) {
-                on_update(&hit);
-                return Ok(AiReply {
-                    text: hit,
-                    from_cache: true,
-                    used_server: false,
-                });
+    if !req.bypass_cache {
+        if let Some(key) = &cache_key {
+            if let Ok(cache) = global_cache().lock() {
+                if let Some(hit) = cache.get(key) {
+                    on_update(&hit);
+                    return Ok(AiReply {
+                        text: hit,
+                        from_cache: true,
+                        used_server: false,
+                        cancelled: false,
+                    });
+                }
             }
         }
     }
 
     // 2. Try persistent loopback `llama-server` with live SSE streaming.
-    if let Some(server_bin) = resolve_server_runner(runner_path) {
+    if let Some(server_bin) = resolve_server_runner(req.runner_path) {
         let server_mmproj = if !mmproj.is_empty() && validate_gguf(Path::new(mmproj)).is_ok() {
             mmproj.to_string()
         } else {
@@ -1373,6 +1489,7 @@ pub fn run_local_ai_streaming(
             server_bin,
             model_path: model.to_string(),
             mmproj_path: server_mmproj,
+            fast_vulkan: req.fast_vulkan,
         };
         let port_res = {
             let mut mgr = global_server()
@@ -1380,29 +1497,41 @@ pub fn run_local_ai_streaming(
                 .map_err(|_| "AI server lock poisoned".to_string())?;
             mgr.ensure_running(&cfg, on_update)
         };
+        if req.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+            return Ok(AiReply {
+                text: String::new(),
+                from_cache: false,
+                used_server: true,
+                cancelled: true,
+            });
+        }
         if let Ok(port) = port_res {
             on_update("Generating...");
             match stream_chat_completion(
                 port,
-                task,
+                req.task,
                 sentence,
-                if use_vision { image_path } else { None },
+                if use_vision { req.image_path } else { None },
+                req.history,
+                req.cancel,
                 on_update,
             ) {
-                Ok(text) => {
-                    if let Some(key) = cache_key {
-                        if let Ok(mut cache) = global_cache().lock() {
-                            cache.put(key, text.clone());
+                Ok((text, cancelled)) => {
+                    if !cancelled {
+                        if let Some(key) = cache_key {
+                            if let Ok(mut cache) = global_cache().lock() {
+                                cache.put(key, text.clone());
+                            }
                         }
                     }
                     return Ok(AiReply {
                         text,
                         from_cache: false,
                         used_server: true,
+                        cancelled,
                     });
                 }
                 Err(stream_err) => {
-                    // If server died mid-request, stop it and fall back cleanly to CLI.
                     shutdown_server();
                     eprintln!("llama-server request failed ({stream_err}), falling back to CLI");
                 }
@@ -1410,8 +1539,25 @@ pub fn run_local_ai_streaming(
         }
     }
 
+    if req.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+        return Ok(AiReply {
+            text: String::new(),
+            from_cache: false,
+            used_server: false,
+            cancelled: true,
+        });
+    }
+
     // 3. Fallback: one-shot `llama-cli` / `llama-mtmd-cli`.
-    let text = run_cli_oneshot(model, runner_path, mmproj, use_vision, task, sentence, image_path)?;
+    let text = run_cli_oneshot(
+        model,
+        req.runner_path,
+        mmproj,
+        use_vision,
+        req.task,
+        sentence,
+        req.image_path,
+    )?;
     if let Some(key) = cache_key {
         if let Ok(mut cache) = global_cache().lock() {
             cache.put(key, text.clone());
@@ -1422,6 +1568,7 @@ pub fn run_local_ai_streaming(
         text,
         from_cache: false,
         used_server: false,
+        cancelled: false,
     })
 }
 
@@ -1669,11 +1816,53 @@ mod tests {
 
         let mut updates = Vec::new();
         let mut on_upd = |s: &str| updates.push(s.to_string());
-        let ans = stream_chat_completion(port, AiTask::Explain, "こんにちは", None, &mut on_upd)
-            .unwrap();
+        let history = vec![ChatTurn {
+            user: "What is は?".into(),
+            assistant: "Topic particle.".into(),
+        }];
+        let (ans, cancelled) = stream_chat_completion(
+            port,
+            AiTask::Explain,
+            "こんにちは",
+            None,
+            &history,
+            None,
+            &mut on_upd,
+        )
+        .unwrap();
         server.join().unwrap();
 
+        assert!(!cancelled);
         assert_eq!(ans, "Hello world!");
         assert_eq!(updates.last().map(String::as_str), Some("Hello world!"));
+    }
+
+    #[test]
+    fn cancels_stream_promptly_when_flag_set() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        let server = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 2048];
+            let _ = sock.read(&mut req_buf);
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
+            std::thread::sleep(Duration::from_millis(50));
+        });
+
+        let mut noop = |_: &str| {};
+        let (_, cancelled) = stream_chat_completion(
+            port,
+            AiTask::Explain,
+            "テスト",
+            None,
+            &[],
+            Some(&cancel),
+            &mut noop,
+        )
+        .unwrap();
+        let _ = server.join();
+        assert!(cancelled);
     }
 }
