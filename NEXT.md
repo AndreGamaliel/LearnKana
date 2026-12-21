@@ -9,7 +9,7 @@ Project: **LearnKana**, an offline native Japanese learning app (Rust + Slint, G
   - `dictionary` (SQLite FTS5 `dictionary.db` or starter TOML fallback + `wana_kana`) and `grammar` (offline rules + romaji normalization).
   - `canvas` & `stroke`: separated `committed` + `active_layer` with cropped dirty-rect GPU overlay (~40 KB per move instead of 4 MB full sheet), mode-scaled stabilizer rope (`90 px` Single / `42 px` Word / `16 px` Sheet), and Catmull-Rom smoothing.
   - `checker` & `onnx_ocr`: lenient readability checker (`fontdue` + Chamfer fallback) + native `ort` integration for `LT8/japanese-handwriting-onnx` (3,082 Kana + Kanji classes, CPU ~3 ms) feeding top-3 OCR candidates into Qwen.
-  - `ai`: GGUF validation, Vulkan `llama-cli.exe` / `llama-mtmd-cli.exe` runner (`--single-turn --simple-io --reasoning off`), output cleaning, and recursive folder scanner (`scan_local_models`) for `C:\Models` and `C:\Tools\llama-cpp`.
+  - `ai`: GGUF validation, persistent loopback `llama-server` worker (`127.0.0.1`, `-ngl 99`, `--cache-reuse 256`, clean shutdown on exit & model switch) with live SSE token streaming into Local AI & Write → AI Check, persistent disk+memory reply cache (`%APPDATA%\LearnKana\ai_cache.json`, 300-entry cap), `llama-cli.exe` / `llama-mtmd-cli.exe` fallback, and recursive folder scanner (`scan_local_models`) preferring `llama-server.exe`.
   - `libra_tts` & `tts`: native Rust `Ekam/Libra-TTS` (Apache-2.0, 16 languages, 8 voices, default `ja` · `maya`) with chunked streaming decode (starts speaking after first 4 frames), physical-core thread scaling, persistent disk PCM cache (`%APPDATA%\LearnKana\tts_cache`), plus `Kokoro-82M` fast CPU fallback and `rodio` playback.
 - **UI (`crates/app/ui`):** 12-page sidebar app — **Home**, **Lessons**, **Kana**, **Words**, **Sentences**, **Dictionary**, **Grammar**, **Local AI** (folder scanner + 1-click selectors for LLM, runner, OCR, TTS, Vision mmproj + 16-language / 8-voice picker), **Practice**, **Write** (3 modes: `Single Char`, `Word / Sentence`, `All-Kana Sheet` with pen-safe `PenSafeScroll` / `PenScrollBar`, active-stroke overlay, pen cursor ring, brush/stabilizer controls), **Kanji**, **Settings**.
 - **Local external models (outside git repo — never commit):**
@@ -19,11 +19,9 @@ Project: **LearnKana**, an offline native Japanese learning app (Rust + Slint, G
   - `C:\Tools\llama-cpp\` (`llama-cli.exe`, `llama-mtmd-cli.exe`, `llama-completion.exe` — Vulkan GPU verified)
 
 ## Performance & Optimization Plan (Next Session)
-1. **Local AI Speed (Biggest win — currently slow because `llama-cli.exe` cold-starts per click):**
-   - **Persistent `llama-server.exe` worker (`127.0.0.1` loopback only):** Instead of spawning `llama-cli.exe` and reloading 4.2–4.7 GB into VRAM on every request (3–8 s cold-start overhead), launch `C:\Tools\llama-cpp\llama-server.exe` once (lazily on first AI request or via an optional "Keep AI Warm" toggle), reuse the loaded model across all prompts, auto-restart when switching models, and shut it down cleanly on app exit.
-   - **Live token streaming (SSE):** Stream `/v1/chat/completions` (`stream: true`) directly into the **Local AI** and **Write → AI Check** reply boxes so text appears in ~100–250 ms instead of waiting for the full response.
-   - **Vulkan & prompt tuning:** Pass `-ngl 99`, `--cache-reuse 256` (reuses system-prompt KV cache across queries), test `--flash-attn on` on RX 5700 XT, and set tight per-task `max_tokens` (e.g. 180–256 for writing/word checks). Note: switching `Qwen3.5-4B` from `Q8_0` (4.2 GB) to `Q4_K_M` (~2.6 GB) can also boost token/s ~1.6× due to VRAM bandwidth.
-   - **Local reply cache:** Cache identical `(model, task, prompt)` tutor lookups so repeated word/sentence explanations return immediately.
+1. **Local AI Speed — DONE (verify live on Windows RX 5700 XT):**
+   - Persistent loopback `llama-server.exe` worker (`127.0.0.1`), SSE live token streaming into **Local AI** & **Write → AI Check**, `--cache-reuse 256`, `Warm VRAM` / `Unload VRAM` buttons, and persistent disk reply cache (`ai_cache.json`) with `Clear cache` button.
+   - Optional follow-up after testing on PC: benchmark `--flash-attn on` on RX 5700 XT, or try `Qwen3.5-4B` `Q4_K_M` (~2.6 GB) for ~1.6× higher token/s.
 2. **Libra-TTS Speed (further polish):**
    - Optional background pre-warmer for the 92 basic Hiragana/Katakana clips into `%APPDATA%\LearnKana\tts_cache` so the whole Kana chart speaks instantly on first click.
    - Benchmark quantized `talker.onnx` (if available) or static-shape optimization for faster first-chunk latency.

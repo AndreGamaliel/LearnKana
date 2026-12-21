@@ -95,6 +95,10 @@ export component MainWindow inherits Window {
     in property <bool> tts-speaking: false;
     in property <string> write-ocr-badge: "OCR: Built-in";
     in property <bool> ai-busy: false;
+    in property <bool> ai-server-warm: false;
+    in property <string> ai-server-label: "Cold (loads on first ask)";
+    in property <int> ai-cache-count: 0;
+    in property <bool> ai-reply-cached: false;
     in-out property <string> ai-prompt;
     in property <string> ai-reply;
     callback grammar-check(string);
@@ -119,6 +123,9 @@ export component MainWindow inherits Window {
     callback ai-save-config(string, string, string, string, string);
     callback ai-ask(int, string);
     callback ai-clear-reply();
+    callback ai-warm-server();
+    callback ai-stop-server();
+    callback ai-clear-cache();
     callback open-write-text(string);
 
     // Practice
@@ -519,6 +526,10 @@ export component MainWindow inherits Window {
             tts-ready: root.tts-ready;
             tts-speaking: root.tts-speaking;
             busy: root.ai-busy;
+            server-warm: root.ai-server-warm;
+            server-label: root.ai-server-label;
+            cache-count: root.ai-cache-count;
+            reply-cached: root.ai-reply-cached;
             prompt <=> root.ai-prompt;
             reply: root.ai-reply;
             scan-folders(m, l) => {
@@ -580,6 +591,15 @@ export component MainWindow inherits Window {
             }
             clear-reply => {
                 root.ai-clear-reply();
+            }
+            warm-server => {
+                root.ai-warm-server();
+            }
+            stop-server => {
+                root.ai-stop-server();
+            }
+            clear-cache => {
+                root.ai-clear-cache();
             }
         }
 

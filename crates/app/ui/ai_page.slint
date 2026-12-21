@@ -84,6 +84,10 @@ export component AiPage inherits Rectangle {
     in property <bool> tts-ready: false;
     in property <bool> tts-speaking: false;
     in property <bool> busy: false;
+    in property <bool> server-warm: false;
+    in property <string> server-label: "Cold (loads on first ask)";
+    in property <int> cache-count: 0;
+    in property <bool> reply-cached: false;
     in-out property <string> prompt;
     in property <string> reply;
 
@@ -109,6 +113,9 @@ export component AiPage inherits Rectangle {
     // 0 = Explain, 1 = Why is this wrong, 2 = Make polite, 3 = Ask free-form
     callback ask-ai(int, string);
     callback clear-reply();
+    callback warm-server();
+    callback stop-server();
+    callback clear-cache();
 
     PenSafeScroll {
         x: 0px;
@@ -168,11 +175,56 @@ export component AiPage inherits Rectangle {
                     padding: 20px;
                     spacing: 12px;
 
-                    Text {
-                        text: "Ask or analyze Japanese";
-                        color: Theme.text;
-                        font-size: Theme.fs(16px);
-                        font-weight: 600;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text {
+                            text: "Ask or analyze Japanese";
+                            color: Theme.text;
+                            font-size: Theme.fs(16px);
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { }
+                        Rectangle {
+                            height: 26px;
+                            border-radius: 13px;
+                            background: root.server-warm ? #4caf8a24 : Theme.bg;
+                            border-width: 1px;
+                            border-color: root.server-warm ? #4caf8a : Theme.border;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: root.server-label;
+                                    color: root.server-warm ? #4caf8a : Theme.muted;
+                                    font-size: Theme.fs(11px);
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        if root.ready && !root.server-warm: PillButton {
+                            text: root.busy ? "Loading..." : "Warm VRAM";
+                            clicked => {
+                                if (!root.busy) {
+                                    root.warm-server();
+                                }
+                            }
+                        }
+                        if root.server-warm: PillButton {
+                            text: "Unload VRAM";
+                            clicked => {
+                                if (!root.busy) {
+                                    root.stop-server();
+                                }
+                            }
+                        }
+                        if root.cache-count > 0: PillButton {
+                            text: "Clear cache (" + root.cache-count + ")";
+                            clicked => {
+                                root.clear-cache();
+                            }
+                        }
                     }
 
                     LineEdit {
@@ -238,8 +290,15 @@ export component AiPage inherits Rectangle {
                         border-color: Theme.border;
                         VerticalLayout {
                             padding: 14px;
+                            spacing: 6px;
+                            if root.reply-cached && root.reply != "": Text {
+                                text: "Instant reply (from local cache)";
+                                color: Theme.accent;
+                                font-size: Theme.fs(11px);
+                                font-weight: 600;
+                            }
                             Text {
-                                text: root.reply != "" ? root.reply : "Tutor responses will appear here. Pick a scanned .gguf model and llama-cli below to run offline on your GPU.";
+                                text: root.reply != "" ? root.reply : "Tutor responses stream live here. When llama-server is present, the model stays warm in GPU VRAM across prompts and repeats return instantly from local cache.";
                                 color: root.reply != "" ? Theme.text : Theme.muted;
                                 font-size: Theme.fs(14px);
                                 wrap: word-wrap;

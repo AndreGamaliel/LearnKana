@@ -534,6 +534,20 @@ fn model_items_model(options: &[ai::ModelOption]) -> ModelRc<ModelItem> {
     ModelRc::new(VecModel::from(items))
 }
 
+fn refresh_ai_runtime(ui: &MainWindow) {
+    let st = ai::server_status();
+    ui.set_ai_server_warm(st.running);
+    let label = if st.running {
+        format!("Warm in VRAM · {}", st.model_name)
+    } else if ai::resolve_server_runner(ui.get_ai_runner_path().as_str()).is_some() {
+        "Cold (keeps warm after 1st ask)".to_string()
+    } else {
+        "One-shot CLI (add llama-server for warm VRAM)".to_string()
+    };
+    ui.set_ai_server_label(label.into());
+    ui.set_ai_cache_count(ai::cache_count() as i32);
+}
+
 fn kanji_model() -> ModelRc<KanjiItem> {
     let items: Vec<KanjiItem> = kanji::load_starter_kanji()
         .into_iter()
@@ -784,11 +798,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 let v = mmproj.trim().to_string();
                 let o = onnx.trim().to_string();
                 let t = tts_p.trim().to_string();
+                let llm_changed = m != ui.get_ai_model_path().as_str()
+                    || r != ui.get_ai_runner_path().as_str()
+                    || v != ui.get_ai_mmproj_path().as_str();
+                if llm_changed {
+                    ai::shutdown_server();
+                }
                 ui.set_ai_model_path(m.clone().into());
                 ui.set_ai_runner_path(r.into());
                 ui.set_ai_mmproj_path(v.clone().into());
                 ui.set_ai_onnx_path(o.clone().into());
                 ui.set_tts_model_path(t.clone().into());
+                refresh_ai_runtime(&ui);
 
                 let mut parts: Vec<String> = Vec::new();
                 let (ready, vision_ready) = if m.is_empty() {
@@ -1052,7 +1073,9 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let (ui_w, apply) = (ui.as_weak(), apply_ai_config.clone());
         ui.on_ai_browse_runner(move || {
-            let mut dialog = rfd::FileDialog::new().set_title("Select llama-cli executable");
+            #[allow(unused_mut)]
+            let mut dialog =
+                rfd::FileDialog::new().set_title("Select llama-server or llama-cli executable");
             #[cfg(windows)]
             {
                 dialog = dialog.add_filter("Executable", &["exe"]);
@@ -1252,7 +1275,63 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_w = ui.as_weak();
         ui.on_ai_clear_reply(move || {
-            ui_w.unwrap().set_ai_reply("".into());
+            let ui = ui_w.unwrap();
+            ui.set_ai_reply("".into());
+            ui.set_ai_reply_cached(false);
+        });
+    }
+    refresh_ai_runtime(&ui);
+    {
+        let ui_w = ui.as_weak();
+        ui.on_ai_warm_server(move || {
+            let ui = ui_w.unwrap();
+            let model = ui.get_ai_model_path().to_string();
+            let runner = ui.get_ai_runner_path().to_string();
+            let mmproj = ui.get_ai_mmproj_path().to_string();
+            ui.set_ai_busy(true);
+            ui.set_ai_status("Loading model into GPU VRAM...".into());
+            let ui_done = ui.as_weak();
+            std::thread::spawn(move || {
+                let res = ai::warm_up_server(&model, &runner, &mmproj);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui_done.upgrade() {
+                        ui.set_ai_busy(false);
+                        match res {
+                            Ok(st) => {
+                                ui.set_ai_status(
+                                    format!(
+                                        "Loaded {} into GPU VRAM (127.0.0.1:{}). Prompts will now stream fast.",
+                                        st.model_name, st.port
+                                    )
+                                    .into(),
+                                );
+                            }
+                            Err(e) => ui.set_ai_status(e.into()),
+                        }
+                        refresh_ai_runtime(&ui);
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_ai_stop_server(move || {
+            let ui = ui_w.unwrap();
+            ai::shutdown_server();
+            ui.set_ai_status("Unloaded local AI model from GPU VRAM.".into());
+            refresh_ai_runtime(&ui);
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        ui.on_ai_clear_cache(move || {
+            let ui = ui_w.unwrap();
+            match ai::clear_cache() {
+                Ok(()) => ui.set_ai_status("Cleared local AI reply cache.".into()),
+                Err(e) => ui.set_ai_status(e.into()),
+            }
+            refresh_ai_runtime(&ui);
         });
     }
     {
@@ -1261,6 +1340,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = ui_w.unwrap();
             let model = ui.get_ai_model_path().to_string();
             let runner = ui.get_ai_runner_path().to_string();
+            let mmproj = ui.get_ai_mmproj_path().to_string();
             let task = match task_idx {
                 1 => AiTask::FixMistakes,
                 2 => AiTask::MakePolite,
@@ -1269,19 +1349,44 @@ fn main() -> Result<(), slint::PlatformError> {
                 _ => AiTask::Explain,
             };
             ui.set_ai_busy(true);
-            ui.set_ai_reply("Running local model...".into());
+            ui.set_ai_reply_cached(false);
+            ui.set_ai_reply("Checking cache / local model...".into());
             let ui_reply = ui.as_weak();
             let sentence = sentence.to_string();
             std::thread::spawn(move || {
-                let res = ai::run_local_ai(&model, &runner, task, &sentence);
-                let text = match res {
-                    Ok(ans) => ans,
-                    Err(e) => e,
+                let ui_stream = ui_reply.clone();
+                let mut on_update = |partial: &str| {
+                    let text = partial.to_string();
+                    let w = ui_stream.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.set_ai_reply(text.into());
+                        }
+                    });
                 };
+                let res = ai::run_local_ai_streaming(
+                    &model,
+                    &runner,
+                    &mmproj,
+                    task,
+                    &sentence,
+                    None,
+                    &mut on_update,
+                );
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_reply.upgrade() {
                         ui.set_ai_busy(false);
-                        ui.set_ai_reply(text.into());
+                        match res {
+                            Ok(ans) => {
+                                ui.set_ai_reply_cached(ans.from_cache);
+                                ui.set_ai_reply(ans.text.into());
+                            }
+                            Err(e) => {
+                                ui.set_ai_reply_cached(false);
+                                ui.set_ai_reply(e.into());
+                            }
+                        }
+                        refresh_ai_runtime(&ui);
                     }
                 });
             });
@@ -2106,25 +2211,37 @@ fn main() -> Result<(), slint::PlatformError> {
 
             let ui_reply = ui.as_weak();
             std::thread::spawn(move || {
-                let res = ai::run_local_ai_with_image(
+                let ui_stream = ui_reply.clone();
+                let mut on_update = |partial: &str| {
+                    let text = partial.to_string();
+                    let w = ui_stream.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = w.upgrade() {
+                            ui.set_write_ai_reply(text.into());
+                        }
+                    });
+                };
+                let res = ai::run_local_ai_streaming(
                     &model,
                     &runner,
                     &mmproj,
                     AiTask::ReviewWriting,
                     &context,
                     png_path.as_deref(),
+                    &mut on_update,
                 );
                 if let Some(p) = &png_path {
                     let _ = std::fs::remove_file(p);
                 }
                 let text = match res {
-                    Ok(ans) => ans,
+                    Ok(ans) => ans.text,
                     Err(e) => e,
                 };
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = ui_reply.upgrade() {
                         ui.set_write_ai_busy(false);
                         ui.set_write_ai_reply(text.into());
+                        refresh_ai_runtime(&ui);
                     }
                 });
             });
@@ -2197,5 +2314,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui.run()
+    let res = ui.run();
+    ai::shutdown_server();
+    res
 }
